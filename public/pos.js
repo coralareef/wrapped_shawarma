@@ -303,20 +303,25 @@ function qrCanvas(text, px = 220) {
 
 function showDone(res, cash) {
   const r = res.receipt;
-  const qrBox = h('div', { class: 'center', hidden: true }, qrCanvas(r.url), h('p', { class: 'muted small' }, 'Customer scans this for their e-receipt'));
-  openSheet(
+  const bg = openSheet(
     `Sale complete ✓ ${r.order_no}`,
-    cash && r.change_cents != null ? h('div', { class: 'change big-change' }, 'Change ', h('strong', {}, money(r.change_cents))) : h('p', { class: 'change' }, `${money(r.total_cents)} · ${r.payment_label}`),
-    h('button', { class: 'btn primary big block', id: 'new-sale', onclick: closeSheet }, 'New sale'),
     h(
       'div',
-      { class: 'done-actions' },
-      h('button', { class: 'btn big', id: 'print-receipt', onclick: () => guard(() => printReceipts([{ receipt: r }])) }, '🧾 Print receipt'),
-      h('button', { class: 'btn big', onclick: () => (qrBox.hidden = !qrBox.hidden) }, '📱 Show e-receipt QR'),
-      res.whatsapp ? h('a', { class: 'btn big wa-btn', href: res.whatsapp, target: '_blank', rel: 'noopener noreferrer' }, 'WhatsApp receipt') : null,
+      { class: 'done-grid' },
+      h(
+        'div',
+        { class: 'done-left' },
+        cash && r.change_cents != null
+          ? h('div', { class: 'change big-change' }, 'Change ', h('strong', {}, money(r.change_cents)))
+          : h('p', { class: 'change' }, `${money(r.total_cents)} · ${r.payment_label}`),
+        h('button', { class: 'btn primary big block', id: 'new-sale', onclick: closeSheet }, 'New sale'),
+        h('button', { class: 'btn big block', id: 'print-receipt', onclick: () => guard(() => printReceipts([{ receipt: r }])) }, '🧾 Print receipt'),
+        res.whatsapp ? h('a', { class: 'btn big block wa-btn', href: res.whatsapp, target: '_blank', rel: 'noopener noreferrer' }, 'Send receipt on WhatsApp') : null,
+      ),
+      h('div', { class: 'done-qr' }, qrCanvas(r.url), h('p', { class: 'muted small' }, 'Customer scans for the e-receipt')),
     ),
-    qrBox,
   );
+  bg.querySelector('.sheet').classList.add('done-sheet');
 }
 
 // ---------- rendering ----------
@@ -332,7 +337,8 @@ function printerChip() {
       onclick: () => (needsConnect ? guard(connect).then(render) : ((st.tab = 'printer'), render())),
     },
     h('span', { class: 'dot' }),
-    needsConnect ? 'Connect printer' : s.label,
+    h('span', { class: 'chip-long' }, needsConnect ? 'Connect printer' : s.label),
+    h('span', { class: 'chip-short' }, needsConnect ? 'Connect' : 'Printer'),
   );
 }
 
@@ -342,7 +348,7 @@ function header() {
   return h(
     'header',
     { class: 'pos-bar' },
-    h('a', { href: '/admin', class: 'brand-link', title: 'Dashboard' }, h('img', { class: 'logo', src: '/brand/roundel.png', alt: 'Wrapped' }), h('span', { class: 'pos-title' }, 'Till')),
+    h('a', { href: '/admin', class: 'brand-link', title: 'Dashboard' }, h('img', { class: 'logo', src: '/brand/cat-wrap.png', alt: 'Wrapped' }), h('span', { class: 'pos-title' }, 'Till')),
     st.runs.length
       ? h(
           'select',
@@ -368,7 +374,7 @@ function header() {
       ['sell', 'Sell'],
       ['pickups', 'Pickups'],
       ['queue', q ? `To print (${q})` : 'To print'],
-      ['printer', 'Printer'],
+      ['printer', 'Setup'],
     ].map(([k, label]) => h('button', { class: `${st.tab === k ? 'on' : ''}${k === 'queue' && q ? ' alert' : ''}`, id: `tab-${k}`, onclick: () => setTab(k) }, label))),
   );
 }
@@ -376,6 +382,7 @@ function header() {
 function setTab(k) {
   st.tab = k;
   render();
+  window.scrollTo(0, 0);
   if (k === 'pickups') guard(loadDash).then(render);
 }
 
@@ -625,6 +632,7 @@ function printerTab() {
   return h(
     'div',
     { class: 'pos-printer' },
+    installCard(),
     h('section', { class: 'card' },
       h('h2', {}, 'How is the printer connected?'),
       opt('bluetooth', 'Bluetooth printer (BLE)', 'Prints by itself — online orders print as they arrive. Most new 58/80 mm Bluetooth printers.', sup.bluetooth),
@@ -686,6 +694,37 @@ async function keepAwake() {
   } catch {
     /* not allowed (e.g. battery saver) */
   }
+}
+
+// ---------- install as an app ----------
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  render();
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  toast('Installed — open “Wrapped” from your home screen.');
+  render();
+});
+const isInstalled = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+function installCard() {
+  return h(
+    'section',
+    { class: 'card' },
+    h('h2', {}, 'This tablet / phone'),
+    isInstalled()
+      ? h('p', {}, '✓ Running as the installed Wrapped app.')
+      : installPrompt
+        ? [
+            h('p', {}, 'Install the till as an app: its own icon, full screen, opens straight to the till.'),
+            h('button', { class: 'btn primary big', id: 'install-app', onclick: async () => { installPrompt.prompt(); await installPrompt.userChoice.catch(() => null); installPrompt = null; render(); } }, '📲 Install Wrapped app'),
+          ]
+        : h('p', {}, 'To install: Chrome menu ⋮ → “Install app” (or “Add to Home screen”). It becomes a real app icon on this device.'),
+    h('p', { class: 'muted small' }, 'Long-press the app icon for shortcuts to the Dashboard and the online shop.'),
+  );
 }
 
 // ---------- start ----------

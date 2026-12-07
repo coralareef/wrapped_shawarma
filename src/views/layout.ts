@@ -3,10 +3,10 @@ import type { HtmlEscapedString } from 'hono/utils/html';
 
 type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
-export const CAT_LOGO = raw('<img class="logo" src="/brand/roundel.png" width="56" height="56" alt="Wrapped">');
+export const CAT_LOGO = raw('<img class="logo" src="/brand/cat-wrap.png" width="454" height="374" alt="">');
 export const CAT_HERO = raw('<img class="hero-cat" src="/brand/cat-wrap.png" width="454" height="374" alt="">');
 
-const ASSET_VERSION = '2';
+const ASSET_VERSION = '3';
 
 export function page(opts: {
   title: string;
@@ -31,7 +31,8 @@ ${opts.noindex ? raw('<meta name="robots" content="noindex, nofollow">') : ''}
 <link rel="icon" type="image/png" href="/brand/favicon.png">
 <link rel="apple-touch-icon" href="/brand/icon-192.png">
 ${opts.manifest ? raw('<link rel="manifest" href="/manifest.webmanifest">') : ''}
-<link rel="preload" href="/fonts/fraunces-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/cooper-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app.css?v=${v}">
 </head>
 <body class="${opts.bodyClass ?? ''}">

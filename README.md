@@ -47,7 +47,8 @@ orders, same 200-wrap limit and same reports** as online orders, so nothing is t
   show a **QR e-receipt** or send it by **WhatsApp** (if you typed the customer's number).
 - **Pickups**: search by pickup code, name, order no. or phone → **💵 Took B$X · Collected** / **✓ Collected** / **🧾 Print**.
 - **To print**: new online orders that are waiting for a tap (when the printer can't print by itself).
-- **Printer**: connection, paper size (58/80 mm), logo, QR, copies, what prints automatically, **Test print**.
+- **Setup**: install the app, printer connection, paper size (58/80 mm), logo, QR, copies, what prints automatically,
+  **Test print**.
 - Sales count against the selected Run's wraps. No Run today? The till offers **Start counter-only day** (a Run that
   never appears on the online shop). Walk-in sales never get bag labels and never show a pickup code.
 
@@ -72,9 +73,10 @@ Not sure? Try **Bluetooth printer (BLE)** first: tap **Connect printer**; if you
 ### Set up the tablet (once)
 
 1. On the tablet open **Chrome** → your shop address + `/admin/pos` → log in with your dashboard password.
-2. Chrome menu **⋮ → Add to Home screen** (or **Install app**). Open **Wrapped** from the home screen from now on
-   (full screen, like an app).
-3. Turn the printer on → **Printer** tab → choose the connection → **Connect printer** → **Test print**.
+2. **Setup** tab → **📲 Install Wrapped app** (or Chrome menu **⋮ → Install app / Add to Home screen**). Chrome builds a
+   real Android app (no Play Store, no APK file to download) with the cat icon. Open **Wrapped** from the home screen
+   from now on: full screen, and long-press the icon for **Till / Dashboard / Online shop** shortcuts. Same on a phone.
+3. Turn the printer on → **Setup** tab → choose the connection → **Connect printer** → **Test print**.
 4. Choose 58 or 80 mm paper and what should print automatically. Done.
 
 Each tablet/phone remembers its own printer settings. The dashboard's **🖨 Print receipt** button uses the same settings.

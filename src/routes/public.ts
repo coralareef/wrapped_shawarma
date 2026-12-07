@@ -111,7 +111,7 @@ publicRoutes.get('/', async (c) => {
       body: html`<div id="app" class="shop">
   <header class="brand-bar">
     ${CAT_LOGO}
-    <div><div class="brand-name">WRAPPED</div><div class="brand-tag">Shawarma, Rice Bowls &amp; Mischief.</div></div>
+    <div><div class="brand-name">Wrapped</div><div class="brand-tag">Shawarma, Rice Bowls &amp; Mischief.</div></div>
   </header>
   <noscript><p class="notice">Please enable JavaScript to order, or message us on WhatsApp.</p></noscript>
   <div id="shop-root"></div>
@@ -224,7 +224,7 @@ publicRoutes.get('/o/:token', async (c) => {
       noindex: true,
       scripts: ['/order.js'],
       body: html`<div class="shop order-page">
-  <header class="brand-bar"><a href="/" class="brand-link">${CAT_LOGO}<div><div class="brand-name">WRAPPED</div><div class="brand-tag">@${cfg.instagram}</div></div></a></header>
+  <header class="brand-bar"><a href="/" class="brand-link">${CAT_LOGO}<div><div class="brand-name">Wrapped</div><div class="brand-tag">@${cfg.instagram}</div></div></a></header>
   <main class="wrap">
     ${isNew
       ? html`<section class="card success">

@@ -193,11 +193,12 @@ export function buildReceipt(r, opts = {}) {
   const cols = p.cols;
   p.align('center');
   if (opts.logo) p.image(opts.logo).feed(1);
-  p.bold(true).size(2, 2).line('WRAPPED').size(1, 1).bold(false);
+  // Plain printer font throughout (no stretched double-height text), bold where it matters.
+  p.bold(true).line('WRAPPED').bold(false);
   p.line(`Brunei Shawarma - @${r.instagram || 'shawarma.bn'}`);
   if (opts.banner) p.feed(1).invert(true).bold(true).line(` ${opts.banner} `).invert(false).bold(false);
   p.align('left').rule('=');
-  p.bold(true).size(1, 2).line(r.order_no).size(1, 1).bold(false);
+  p.bold(true).line(`Order ${r.order_no}`).bold(false);
   p.line(r.heading);
   p.lines(wrapText(r.when_label, cols));
   if (r.customer_name && !(r.walk_in && r.customer_name === 'Walk-in')) p.lines(wrapText(`Name: ${r.customer_name}`, cols));
@@ -210,7 +211,7 @@ export function buildReceipt(r, opts = {}) {
     if (l.comment) p.lines(wrapText(`"${toAscii(l.comment).trim()}"`, cols - 3).map((s) => `   ${s}`));
   }
   p.rule();
-  p.bold(true).size(1, 2).lines(twoCol('TOTAL', money(r.total_cents), cols)).size(1, 1).bold(false);
+  p.bold(true).lines(twoCol('TOTAL', money(r.total_cents), cols)).bold(false);
   if (r.cash_tendered_cents != null) {
     p.lines(twoCol('Cash', money(r.cash_tendered_cents), cols));
     p.bold(true).lines(twoCol('Change', money(r.change_cents ?? 0), cols)).bold(false);
@@ -239,7 +240,7 @@ export function buildTestPage(opts = {}) {
   const p = new EscPos(opts.paper ?? 58);
   p.align('center');
   if (opts.logo) p.image(opts.logo).feed(1);
-  p.bold(true).size(2, 2).line('WRAPPED').size(1, 1).bold(false);
+  p.bold(true).line('WRAPPED').bold(false);
   p.line('Printer test - it works!');
   p.align('left').rule('=');
   p.line('0123456789'.repeat(Math.ceil(p.cols / 10)).slice(0, p.cols));

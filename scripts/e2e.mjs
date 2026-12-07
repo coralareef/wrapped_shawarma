@@ -92,7 +92,7 @@ try {
   const orderUrl = page.url().replace('?new=1', '');
   const orderNo = (await page.textContent('.order-no')).trim();
   step(`placed ${orderNo}`);
-  assert(/^WR-\d{8}-\d{3}$/.test(orderNo), 'order number format');
+  assert(/^WR-\d{8}[A-Z]?-(R\d+-)?\d{3}$/.test(orderNo), 'order number format');
   assert((await page.locator('.pickup-code').count()) === 0, 'pickup code hidden before payment');
   const wa = await page.locator('a.btn.wa').first().getAttribute('href');
   assert(wa.startsWith('https://wa.me/6737500246?text='), 'WhatsApp link goes to the business number');
@@ -263,7 +263,9 @@ try {
   const saleBytes = await printedText();
   assert(saleBytes.includes('Change') && saleBytes.includes('B$44.00') && saleBytes.includes('Mixed: 5 Classic + 5 Meaty'), `receipt has change + party choice: ${saleBytes.replace(/[^\x20-\x7e\n]/g, '')}`);
   assert(!saleBytes.includes('PICKUP CODE'), 'counter receipt has no pickup code');
-  await till.getByRole('button', { name: /Show e-receipt QR/ }).click();
+  const qrBox = await till.locator('.done-sheet canvas.qr').boundingBox();
+  const vp = till.viewportSize();
+  assert(qrBox && qrBox.y >= 0 && qrBox.y + qrBox.height <= vp.height, 'e-receipt QR fully on screen');
   await shot(till, '14-till-sale-done');
   await till.click('#new-sale');
   step(`till: sold ${saleNo}, receipt printed automatically`);

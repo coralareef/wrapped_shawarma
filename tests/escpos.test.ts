@@ -108,6 +108,7 @@ describe('receipt', () => {
     expect(s).not.toContain('PICKUP CODE');
     expect(s).not.toContain('Name: Walk-in');
     expect(s).toContain('Scan for your e-receipt');
+    expect(s).not.toMatch(/\x1d![\x01-\xff]/); // no stretched/double-size text on a counter receipt
   });
 
   it('unpaid orders never print a pickup code and are flagged in reverse print', () => {

@@ -1,2 +1,8 @@
-Fraunces (https://github.com/undercasetype/Fraunces) by Undercase Type, SIL Open Font License 1.1.
-Used as a free stand-in for Cooper BT (commercial) in headings. Latin subset, weights 700-900, SOFT/WONK axes.
+Fonts in this folder are free, open-source fonts under the SIL Open Font License 1.1:
+
+- cooper-variable.woff2 — Cooper* (a revival of Oswald Cooper's Cooper typefaces)
+  by indestructible type*, https://github.com/indestructible-type/Cooper — see OFL-Cooper.txt
+- montserrat-latin.woff2 — Montserrat by Julieta Ulanovsky et al., https://github.com/JulietaUla/Montserrat
+  (latin subset as served by Google Fonts), SIL Open Font License 1.1: https://openfontlicense.org
+
+If you buy a webfont licence for Bitstream "Cooper BT", it is used first when installed as "Cooper BT".

@@ -140,7 +140,7 @@
   }
 
   function logo() {
-    return h('img', { src: '/brand/roundel.png', alt: 'Wrapped', class: 'logo' });
+    return h('img', { src: '/brand/cat-wrap.png', alt: 'Wrapped', class: 'logo' });
   }
 
   function runCard() {

@@ -10,11 +10,11 @@
   const menuByCode = Object.fromEntries(data.menu.map((m) => [m.code, m]));
   const modByCode = Object.fromEntries(data.modifiers.map((m) => [m.code, m]));
   const CATS = [
-    ['SHAWARMA', 'Signature Shawarma'],
-    ['RICE_BOWL', 'Shawarma Over Rice'],
+    ['SHAWARMA', 'Signature Shawarmas'],
+    ['RICE_BOWL', 'Shawarma Bowls'],
     ['PARTY_SET', 'Party Sets'],
-    ['ADD_ON', 'Sauces'],
-    ['DRINK', 'Drinks'],
+    ['ADD_ON', 'Add-Ons & Sides'],
+    ['DRINK', 'Drinks (Grab & Go)'],
   ];
   const PARTY = [
     ['CLASSIC', '10 Classic'],
@@ -106,7 +106,6 @@
         cfg.business_whatsapp ? h('a', { class: 'btn wa', href: `https://wa.me/${cfg.business_whatsapp}`, target: '_blank', rel: 'noopener noreferrer' }, 'Message us on WhatsApp') : null,
       );
     }
-    const pct = run.capacity ? Math.min(100, Math.round((run.booked / run.capacity) * 100)) : 100;
     let badge;
     if (run.availability === 'SOLD_OUT' || run.left === 0) badge = h('div', { class: 'badge-left soldout' }, 'SOLD OUT!');
     else if (run.availability === 'NOT_YET_OPEN') badge = h('div', { class: 'badge-left' }, `Opens ${run.opens_at_label}`);
@@ -118,7 +117,6 @@
       h('h1', {}, run.name),
       h('div', { class: 'meta' }, `Pickup ${run.event_date_label} · ${data.config.pickup_area}`),
       badge,
-      h('div', { class: 'meter' }, h('span', { style: `width:${pct}%` })),
       run.closes_at_label && !isAdmin ? h('div', { class: 'meta small', style: 'margin-top:.5rem' }, `Preorders close ${run.closes_at_label}`) : null,
     );
   }
@@ -158,7 +156,8 @@
   function render() {
     const t = totals();
     const kids = [hero()];
-    const present = CATS.filter(([c]) => data.menu.some((m) => m.category === c));
+    // A category with nothing available today (e.g. no drinks this run) is hidden entirely.
+    const present = CATS.filter(([c]) => data.menu.some((m) => m.category === c && (m.available || isAdmin)));
     kids.push(
       h(
         'nav',

@@ -21,7 +21,7 @@ Cloudflare Workers + D1 (SQLite) + Hono + Zod + TypeScript. Server-rendered HTML
 - Till + printing: `/admin/pos` → `public/pos.js` (ES module); `public/escpos.js` (receipt → ESC/POS bytes, pure,
   tested in `tests/escpos.test.ts`); `public/printer.js` (BLE / USB / RawBT / print-dialog + auto-print station);
   `src/domain/receipt.ts` (server-built receipt model); `/api/admin/pos/sale`, `/api/admin/print-feed`
-- `public/brand/` logos/icons, `public/fonts/` Fraunces (OFL), `public/vendor/qrcode.js` (MIT), `public/manifest.webmanifest`
+- `public/brand/` logos/icons, `public/fonts/` Cooper\* + Montserrat (OFL), `public/vendor/qrcode.js` (MIT), `public/manifest.webmanifest`
 - `db/migrations/` — schema (0001), menu seed (0002), walk-in slot + cash tendered (0003). New changes = new numbered migration.
 - `tests/` — Vitest on a real local D1 (Miniflare via `getPlatformProxy`); `scripts/e2e.mjs` Playwright browser test
 

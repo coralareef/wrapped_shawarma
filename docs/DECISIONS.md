@@ -29,9 +29,28 @@ cat logos supplied; headings in Cooper BT bold.
     per tablet. Owner-entered and till orders are not in the feed (they print where they are made).
 18. **Pickup codes on paper follow the screen rule:** printed only when the order is paid or cash; never for counter
     sales. Unpaid transfers print in reverse video ("UNPAID - transfer").
-19. **Fonts:** Cooper BT is a paid licence, so headings use **Fraunces** (SIL OFL, self-hosted, soft/"wonky" axes on),
-    with `"Cooper BT", "Cooper Black"` first in the font stack so a licensed copy is used if installed.
-20. **Home-screen app:** web manifest with the roundel icon, start URL `/admin/pos`; screen wake lock on the till.
+19. **Fonts:** superseded by entry 21.
+20. **Home-screen app:** web manifest (cat icon, start URL `/admin/pos`); screen wake lock on the till.
+
+## 2026-12-07 — brand v2, receipts, till fit, installable app
+
+21. **Fonts:** "Cooper BT" is a paid Bitstream licence, so the site self-hosts **Cooper\*** (indestructible type, SIL OFL —
+    a faithful revival of Oswald Cooper's Cooper Old Style/Black) as "Wrapped Cooper", with `"Cooper BT"` first in the
+    stack so a licensed copy is used if installed. **Bold (700)**: the Wrapped wordmark, page/section headings
+    (Signature Shawarmas, Add-Ons & Sides, Drinks…). **Regular (400)**: item names. **Montserrat** (OFL): descriptions,
+    body text and prices. Fraunces removed.
+22. **Logo:** the roundel ("Brunei Shawarma Wrapped") is too small to read and was removed. The mascot cat running off
+    with a wrap (`cat-wrap.png`) is the logo everywhere: header, app icon, favicon, receipts.
+23. **Shop:** hero progress bar removed (the "X WRAPS LEFT!" badge stays). Section headings are red pills like the
+    printed menu. A category with no available item is hidden, so switching every drink off hides "Drinks (Grab & Go)".
+24. **Receipts:** "WRAPPED", the order number and TOTAL print in normal-size bold (no double-width/height). Only the
+    pickup code stays large, so staff can read it at arm's length.
+25. **Sale-complete sheet:** always fits the screen (two columns on landscape tablets, QR sized to the viewport height);
+    the QR e-receipt is always visible instead of behind a button.
+26. **"APK":** the till/dashboard is a PWA; Chrome's **Install app** builds a real Android app (WebAPK) with its own
+    icon, full screen and shortcuts (Till, Dashboard, Online shop). The till's **Setup** tab has an **Install** button.
+    A Play-Store APK (Trusted Web Activity via Bubblewrap) can wrap the same site after deploy if ever wanted; a native
+    app would only add silent printing on Bluetooth-Classic printers, which RawBT already covers with one tap.
 
 ## 2026-12-07 — v1 build
 
