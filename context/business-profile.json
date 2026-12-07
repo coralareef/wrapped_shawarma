@@ -1,0 +1,194 @@
+{
+  "business": {
+    "name": "Wrapped",
+    "legal_entity": "Perusahaan Wrapped",
+    "instagram": "@shawarma.bn",
+    "tagline": "Shawarma, Rice Bowls, & Mischief.",
+    "mascot_name": "JS",
+    "pickup_address": "Jalan 24, Perumahan Rimba, Bandar Seri Begawan, Brunei Darussalam",
+    "currency": "BND",
+    "existing_numbers_do_not_migrate": [
+      "+673 8664607",
+      "+673 750 0246"
+    ],
+    "bot_number_strategy": "v1 has no WhatsApp bot. Orders are placed on the web shop; WhatsApp is used via wa.me links to/from the existing number. A Cloud API bot on a separate new number is an optional later phase.",
+    "cloudflare": {
+      "worker_name": "wrapped-order",
+      "d1_database": "wrapped-orders",
+      "note": "Previously observed worker wrapped-order / D1 wrapped-production belong to the earlier bot; this version uses a new D1 database. Deploying under the same worker name replaces the old worker (rollback: npx wrangler rollback)."
+    },
+    "ordering_whatsapp_number": "+673 750 0246",
+    "ordering_whatsapp_note": "Customers tap a wa.me link to this number from the web shop (no Meta Cloud API). Owner said 'my number is 7500246 I think' on 2026-12-07: confirm before go-live. Set in wrangler.toml BUSINESS_WHATSAPP."
+  },
+  "menu": [
+    {
+      "code": "CLASSIC_SHAWARMA",
+      "name": "Classic Shawarma",
+      "category": "SHAWARMA",
+      "price_bnd": 5.0,
+      "price_cents": 500,
+      "wrap_units": 1,
+      "allow_modifiers": true,
+      "description": "Chicken charred in house spices, wrapped with fries, pickles, white and red sauce."
+    },
+    {
+      "code": "MEATY_SHAWARMA",
+      "name": "Meaty Shawarma",
+      "category": "SHAWARMA",
+      "price_bnd": 5.0,
+      "price_cents": 500,
+      "wrap_units": 1,
+      "allow_modifiers": true,
+      "description": "Same as classic but no veggies."
+    },
+    {
+      "code": "SHAWARMA_OVER_RICE",
+      "name": "Shawarma Over Rice",
+      "category": "RICE_BOWL",
+      "price_bnd": 7.0,
+      "price_cents": 700,
+      "wrap_units": 1,
+      "allow_modifiers": true,
+      "description": "Basmati rice topped with shaved shawarma, garlic sauce, and pickles."
+    },
+    {
+      "code": "PARTY_SHAWARMA",
+      "name": "Party Shawarma",
+      "category": "PARTY_SET",
+      "price_bnd": 45.0,
+      "price_cents": 4500,
+      "wrap_units": 10,
+      "allow_modifiers": true,
+      "configurations": [
+        "10 Classic",
+        "10 Meaty",
+        "Mixed (5 Classic + 5 Meaty)"
+      ],
+      "description": "10 shawarma wraps + 1 white sauce tub (perfect for group or office orders)."
+    },
+    {
+      "code": "GARLIC_SAUCE_TUB",
+      "name": "Garlic Sauce Tub",
+      "category": "ADD_ON",
+      "price_bnd": 1.0,
+      "price_cents": 100,
+      "wrap_units": 0,
+      "allow_modifiers": false,
+      "description": "Extra tub of signature white garlic sauce."
+    },
+    {
+      "code": "DRINK_COCA_COLA",
+      "name": "Coca-Cola",
+      "category": "DRINK",
+      "price_bnd": 1.0,
+      "price_cents": 100,
+      "wrap_units": 0,
+      "allow_modifiers": false,
+      "description": "Chilled Coca-Cola."
+    },
+    {
+      "code": "DRINK_SPRITE",
+      "name": "Sprite",
+      "category": "DRINK",
+      "price_bnd": 1.0,
+      "price_cents": 100,
+      "wrap_units": 0,
+      "allow_modifiers": false,
+      "description": "Chilled Sprite."
+    },
+    {
+      "code": "DRINK_FANTA",
+      "name": "Fanta",
+      "category": "DRINK",
+      "price_bnd": 1.0,
+      "price_cents": 100,
+      "wrap_units": 0,
+      "allow_modifiers": false,
+      "description": "Chilled Fanta."
+    },
+    {
+      "code": "DRINK_SUCI",
+      "name": "Suci Water",
+      "category": "DRINK",
+      "price_bnd": 1.0,
+      "price_cents": 100,
+      "wrap_units": 0,
+      "allow_modifiers": false,
+      "description": "Bottled Suci mineral water."
+    },
+    {
+      "code": "DRINK_HEAVEN_EARTH",
+      "name": "Heaven and Earth",
+      "category": "DRINK",
+      "price_bnd": 1.0,
+      "price_cents": 100,
+      "wrap_units": 0,
+      "allow_modifiers": false,
+      "description": "Heaven and Earth Ice Lemon Tea."
+    }
+  ],
+  "modifiers": [
+    {
+      "code": "EXTRA_MEAT",
+      "label": "Extra Meat",
+      "price_delta_cents": 200,
+      "conflicts_with": []
+    },
+    {
+      "code": "EXTRA_GARLIC",
+      "label": "Extra Garlic Sauce",
+      "price_delta_cents": 100,
+      "conflicts_with": []
+    },
+    {
+      "code": "NO_PICKLES",
+      "label": "No Pickles",
+      "price_delta_cents": 0,
+      "conflicts_with": []
+    },
+    {
+      "code": "NO_VEGGIES",
+      "label": "No Veggies",
+      "price_delta_cents": 0,
+      "conflicts_with": []
+    },
+    {
+      "code": "NO_SPICY",
+      "label": "No Spicy",
+      "price_delta_cents": 0,
+      "conflicts_with": [
+        "EXTRA_SPICY",
+        "LESS_SPICY"
+      ]
+    },
+    {
+      "code": "LESS_SPICY",
+      "label": "Less Spicy",
+      "price_delta_cents": 0,
+      "conflicts_with": [
+        "EXTRA_SPICY",
+        "NO_SPICY"
+      ]
+    },
+    {
+      "code": "EXTRA_SPICY",
+      "label": "Extra Spicy",
+      "price_delta_cents": 0,
+      "conflicts_with": [
+        "NO_SPICY",
+        "LESS_SPICY"
+      ]
+    },
+    {
+      "code": "SAUCE_BANJIR",
+      "label": "Sauce Banjir",
+      "price_delta_cents": 0,
+      "conflicts_with": []
+    }
+  ],
+  "default_run_config": {
+    "capacity_wraps": 200,
+    "default_slot_capacity_wraps": 25,
+    "order_prefix": "WR"
+  }
+}

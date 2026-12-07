@@ -1,0 +1,751 @@
+import { Hono } from 'hono';
+import { deleteCookie, setCookie } from 'hono/cookie';
+import { html, raw } from 'hono/html';
+import { z } from 'zod';
+import type { AppEnv, Env } from '../env';
+import { loadMenu } from '../db/menu';
+import {
+  ADMIN_ACTIONS,
+  applyAdminAction,
+  createOrder,
+  getOrderById,
+  getOrderItems,
+  updateOrderDetails,
+  type AdminAction,
+} from '../db/orders';
+import { getRun, getSlots } from '../db/runs';
+import { kitchenTotals, moneyTotals } from '../domain/kitchen';
+import { ownerToCustomerText, waLink } from '../domain/messages';
+import { displayPhone, normalizePhone } from '../domain/phone';
+import { formatBnd } from '../domain/pricing';
+import { DomainError, type Order, type OrderItem, type Run, type Slot } from '../domain/types';
+import { CAT_LOGO, formatEventDate, jsonData, page } from '../views/layout';
+import { ADMIN_COOKIE, adminConfigured, requireAdmin, safeEqual, sessionValue } from './auth';
+import { errorResponse, publicConfig, runView, slotView } from './public';
+import { orderBodySchema, zodMessage } from './schemas';
+
+export const adminRoutes = new Hono<AppEnv>();
+
+// ---------- Login ----------
+function loginPage(error?: string, configured = true) {
+  return page({
+    title: 'Wrapped Admin — Log in',
+    noindex: true,
+    body: html`<main class="login">
+  ${CAT_LOGO}
+  <h1>Wrapped Admin</h1>
+  ${configured
+    ? html`<form method="post" action="/admin/login">
+    <label>Password<input type="password" name="token" autocomplete="current-password" required autofocus></label>
+    ${error ? html`<p class="error">${error}</p>` : ''}
+    <button class="btn primary" type="submit">Log in</button>
+  </form>`
+    : html`<p class="error">The dashboard is locked: ADMIN_TOKEN is not set (or shorter than 12 characters). Set it with <code>npx wrangler secret put ADMIN_TOKEN</code>.</p>`}
+</main>`,
+  });
+}
+
+adminRoutes.get('/admin/login', (c) => c.html(loginPage(undefined, adminConfigured(c.env.ADMIN_TOKEN))));
+
+adminRoutes.post('/admin/login', async (c) => {
+  const token = c.env.ADMIN_TOKEN;
+  if (!adminConfigured(token)) return c.html(loginPage(undefined, false), 503);
+  const form = await c.req.parseBody();
+  const given = typeof form.token === 'string' ? form.token : '';
+  if (!(await safeEqual(given, token))) {
+    await new Promise((r) => setTimeout(r, 400)); // slow down guessing
+    return c.html(loginPage('Wrong password.'), 401);
+  }
+  setCookie(c, ADMIN_COOKIE, await sessionValue(token), {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'Strict',
+    path: '/',
+    maxAge: 60 * 60 * 24 * 30,
+  });
+  return c.redirect('/admin', 303);
+});
+
+adminRoutes.get('/admin/logout', (c) => {
+  deleteCookie(c, ADMIN_COOKIE, { path: '/', secure: true, sameSite: 'Strict' });
+  return c.redirect('/admin/login', 302);
+});
+
+adminRoutes.use('/admin/*', async (c, next) => {
+  if (c.req.path === '/admin/login' || c.req.path === '/admin/logout') return next();
+  return requireAdmin(c, next);
+});
+adminRoutes.use('/admin', requireAdmin);
+adminRoutes.use('/api/admin/*', requireAdmin);
+
+// ---------- Pages ----------
+adminRoutes.get('/admin', (c) =>
+  c.html(
+    page({
+      title: 'Wrapped Admin',
+      noindex: true,
+      bodyClass: 'admin',
+      body: html`<div id="admin-root"><p class="muted center">Loading…</p></div>
+${jsonData('admin-config', publicConfig(c.env))}`,
+      scripts: ['/admin.js'],
+    }),
+  ),
+);
+
+adminRoutes.get('/admin/new-order', async (c) => {
+  const runId = Number(c.req.query('run'));
+  const run = Number.isInteger(runId) ? await getRun(c.env.DB, runId) : null;
+  if (!run) return c.redirect('/admin', 302);
+  const { menu, modifiers } = await loadMenu(c.env.DB);
+  const slots = (await getSlots(c.env.DB, run.id)).map(slotView);
+  return c.html(
+    page({
+      title: 'New order — Wrapped Admin',
+      noindex: true,
+      body: html`<div class="shop">
+  <header class="brand-bar admin-bar"><a href="/admin" class="brand-link">← Dashboard</a><div class="brand-tag">Manual order · ${run.name}</div></header>
+  <div id="shop-root"></div>
+</div>
+${jsonData('shop-data', {
+  mode: 'admin',
+  run: { ...runView(run), availability: 'OPEN' },
+  slots,
+  menu: menu.map((m) => ({
+    code: m.code,
+    name: m.name,
+    category: m.category,
+    description: m.description,
+    price_cents: m.price_cents,
+    wrap_units: m.wrap_units,
+    allow_modifiers: !!m.allow_modifiers,
+    available: true,
+  })),
+  modifiers: modifiers.map((m) => ({ code: m.code, label: m.label, price_delta_cents: m.price_delta_cents, group: m.exclusive_group })),
+  config: publicConfig(c.env),
+  submit_url: '/api/admin/orders',
+})}`,
+      scripts: ['/shop.js'],
+    }),
+  );
+});
+
+// ---------- Runs ----------
+const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Accepts "YYYY-MM-DDTHH:MM" (Brunei local, from <input type=datetime-local>) or a full ISO string. */
+function toIso(v: string | null | undefined): string | null {
+  if (!v) return null;
+  const s = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) ? `${v}:00+08:00` : v;
+  if (Number.isNaN(Date.parse(s))) throw new DomainError('BAD_TIME', `Invalid date/time: ${v}`);
+  return s;
+}
+
+function to12h(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number);
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
+export function generateSlots(first: string, last: string, intervalMin: number) {
+  const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  const fmt = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const out: { start: string; end: string; label: string }[] = [];
+  for (let m = toMin(first); m + intervalMin <= toMin(last) && out.length < 48; m += intervalMin) {
+    const start = fmt(m);
+    const end = fmt(m + intervalMin);
+    out.push({ start, end, label: `${to12h(start)} - ${to12h(end)}` });
+  }
+  return out;
+}
+
+const runCreateSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  event_date: z.string().regex(dateRe),
+  capacity_wraps: z.number().int().min(0).max(5000).default(200),
+  orders_open_at: z.string().max(40).nullable().optional(),
+  orders_close_at: z.string().max(40).nullable().optional(),
+  status: z.enum(['DRAFT', 'OPEN']).default('DRAFT'),
+  notes: z.string().max(500).nullable().optional(),
+  slots: z
+    .object({
+      first_start: z.string().regex(timeRe),
+      last_end: z.string().regex(timeRe),
+      interval_minutes: z.number().int().min(15).max(240),
+      capacity_wraps: z.number().int().min(0).max(5000),
+    })
+    .optional(),
+});
+
+const runPatchSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  event_date: z.string().regex(dateRe).optional(),
+  capacity_wraps: z.number().int().min(0).max(5000).optional(),
+  orders_open_at: z.string().max(40).nullable().optional(),
+  orders_close_at: z.string().max(40).nullable().optional(),
+  status: z.enum(['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED']).optional(),
+  notes: z.string().max(500).nullable().optional(),
+});
+
+async function parseJson<T extends z.ZodTypeAny>(c: { req: { json: () => Promise<unknown> } }, schema: T): Promise<z.infer<T>> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    throw new DomainError('BAD_JSON', 'Invalid request body.');
+  }
+  const r = schema.safeParse(body);
+  if (!r.success) throw new DomainError('VALIDATION', zodMessage(r.error));
+  return r.data;
+}
+
+const isCheckFailure = (e: unknown) => /CHECK constraint failed/i.test(String((e as Error)?.message ?? e));
+
+adminRoutes.get('/api/admin/runs', async (c) => {
+  const r = await c.env.DB.prepare('SELECT * FROM runs ORDER BY event_date DESC, id DESC').all<Run>();
+  return c.json({ runs: r.results.map((run) => runView(run)) });
+});
+
+adminRoutes.post('/api/admin/runs', async (c) => {
+  try {
+    const b = await parseJson(c, runCreateSchema);
+    const openAt = toIso(b.orders_open_at);
+    const closeAt = toIso(b.orders_close_at);
+    const run = await c.env.DB.prepare(
+      `INSERT INTO runs (name, event_date, orders_open_at, orders_close_at, status, capacity_wraps, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    )
+      .bind(b.name, b.event_date, openAt, closeAt, b.status, b.capacity_wraps, b.notes ?? null)
+      .first<Run>();
+    if (b.slots) {
+      const slots = generateSlots(b.slots.first_start, b.slots.last_end, b.slots.interval_minutes);
+      if (slots.length) {
+        await c.env.DB.batch(
+          slots.map((s, i) =>
+            c.env.DB.prepare(
+              'INSERT INTO run_slots (run_id, label, start_time, end_time, capacity_wraps, sort_order) VALUES (?, ?, ?, ?, ?, ?)',
+            ).bind(run!.id, s.label, s.start, s.end, b.slots!.capacity_wraps, i),
+          ),
+        );
+      }
+    }
+    return c.json({ run: runView(run!) }, 201);
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+adminRoutes.patch('/api/admin/runs/:id', async (c) => {
+  try {
+    const id = Number(c.req.param('id'));
+    const b = await parseJson(c, runPatchSchema);
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    const add = (col: string, v: unknown) => {
+      sets.push(`${col} = ?`);
+      vals.push(v);
+    };
+    if (b.name !== undefined) add('name', b.name);
+    if (b.event_date !== undefined) add('event_date', b.event_date);
+    if (b.capacity_wraps !== undefined) add('capacity_wraps', b.capacity_wraps);
+    if (b.orders_open_at !== undefined) add('orders_open_at', toIso(b.orders_open_at));
+    if (b.orders_close_at !== undefined) add('orders_close_at', toIso(b.orders_close_at));
+    if (b.status !== undefined) add('status', b.status);
+    if (b.notes !== undefined) add('notes', b.notes);
+    if (!sets.length) throw new DomainError('NOTHING', 'Nothing to update.');
+    try {
+      const res = await c.env.DB.prepare(`UPDATE runs SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`)
+        .bind(...vals, new Date().toISOString(), id)
+        .run();
+      if (res.meta.changes !== 1) throw new DomainError('NOT_FOUND', 'Run not found.', 404);
+    } catch (e) {
+      if (isCheckFailure(e)) throw new DomainError('CAPACITY_BELOW_BOOKED', 'Capacity cannot be lower than wraps already booked.', 409);
+      throw e;
+    }
+    return c.json({ run: runView((await getRun(c.env.DB, id))!) });
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+const slotSchema = z.object({
+  label: z.string().trim().min(1).max(40).optional(),
+  start_time: z.string().regex(timeRe).optional(),
+  end_time: z.string().regex(timeRe).optional(),
+  capacity_wraps: z.number().int().min(0).max(5000).optional(),
+  is_active: z.boolean().optional(),
+});
+
+adminRoutes.post('/api/admin/runs/:id/slots', async (c) => {
+  try {
+    const runId = Number(c.req.param('id'));
+    const b = await parseJson(c, slotSchema.required({ start_time: true, end_time: true, capacity_wraps: true }));
+    if (!(await getRun(c.env.DB, runId))) throw new DomainError('NOT_FOUND', 'Run not found.', 404);
+    const label = b.label ?? `${to12h(b.start_time)} - ${to12h(b.end_time)}`;
+    const slot = await c.env.DB.prepare(
+      `INSERT INTO run_slots (run_id, label, start_time, end_time, capacity_wraps, sort_order)
+       VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM run_slots WHERE run_id = ?)) RETURNING *`,
+    )
+      .bind(runId, label, b.start_time, b.end_time, b.capacity_wraps, runId)
+      .first<Slot>();
+    return c.json({ slot }, 201);
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+adminRoutes.patch('/api/admin/slots/:id', async (c) => {
+  try {
+    const id = Number(c.req.param('id'));
+    const b = await parseJson(c, slotSchema);
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (b.label !== undefined) (sets.push('label = ?'), vals.push(b.label));
+    if (b.start_time !== undefined) (sets.push('start_time = ?'), vals.push(b.start_time));
+    if (b.end_time !== undefined) (sets.push('end_time = ?'), vals.push(b.end_time));
+    if (b.capacity_wraps !== undefined) (sets.push('capacity_wraps = ?'), vals.push(b.capacity_wraps));
+    if (b.is_active !== undefined) (sets.push('is_active = ?'), vals.push(b.is_active ? 1 : 0));
+    if (!sets.length) throw new DomainError('NOTHING', 'Nothing to update.');
+    try {
+      const res = await c.env.DB.prepare(`UPDATE run_slots SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, id).run();
+      if (res.meta.changes !== 1) throw new DomainError('NOT_FOUND', 'Slot not found.', 404);
+    } catch (e) {
+      if (isCheckFailure(e)) throw new DomainError('CAPACITY_BELOW_BOOKED', 'Slot capacity cannot be lower than wraps already booked.', 409);
+      throw e;
+    }
+    return c.json({ slot: await c.env.DB.prepare('SELECT * FROM run_slots WHERE id = ?').bind(id).first<Slot>() });
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+adminRoutes.delete('/api/admin/slots/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const res = await c.env.DB.prepare(
+    'DELETE FROM run_slots WHERE id = ? AND booked_wraps = 0 AND NOT EXISTS (SELECT 1 FROM orders WHERE slot_id = ?)',
+  )
+    .bind(id, id)
+    .run();
+  if (res.meta.changes !== 1) {
+    return c.json({ error: 'IN_USE', message: 'Slots with orders cannot be deleted. Turn it off instead.' }, 409);
+  }
+  return c.json({ ok: true });
+});
+
+// ---------- Dashboard & orders ----------
+async function runOrdersAndItems(db: D1Database, runId: number) {
+  const [orders, items] = await db.batch([
+    db.prepare('SELECT * FROM orders WHERE run_id = ? ORDER BY id DESC').bind(runId),
+    db.prepare('SELECT i.* FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.run_id = ? ORDER BY i.order_id, i.sort_order').bind(runId),
+  ]);
+  return { orders: orders.results as unknown as Order[], items: items.results as unknown as OrderItem[] };
+}
+
+function shortItems(items: OrderItem[]): string {
+  return items
+    .map((i) => `${i.quantity}× ${i.item_name.replace(' Shawarma', '')}${i.party_config ? ` (${i.party_config.toLowerCase()})` : ''}`)
+    .join(', ');
+}
+
+adminRoutes.get('/api/admin/runs/:id/dashboard', async (c) => {
+  const runId = Number(c.req.param('id'));
+  const run = await getRun(c.env.DB, runId);
+  if (!run) return c.json({ error: 'NOT_FOUND', message: 'Run not found.' }, 404);
+  const [{ orders, items }, slots, proofCounts] = await Promise.all([
+    runOrdersAndItems(c.env.DB, runId),
+    getSlots(c.env.DB, runId),
+    c.env.DB.prepare(
+      'SELECT p.order_id, COUNT(*) AS n FROM payment_proofs p JOIN orders o ON o.id = p.order_id WHERE o.run_id = ? GROUP BY p.order_id',
+    )
+      .bind(runId)
+      .all<{ order_id: number; n: number }>(),
+  ]);
+  const itemsByOrder = new Map<number, OrderItem[]>();
+  for (const i of items) itemsByOrder.set(i.order_id, [...(itemsByOrder.get(i.order_id) ?? []), i]);
+  const proofs = new Map(proofCounts.results.map((p) => [p.order_id, p.n]));
+  const slotLabel = new Map(slots.map((s) => [s.id, s.label]));
+
+  const slotBreakdown = slots.map((s) => {
+    const os = orders.filter((o) => o.slot_id === s.id && o.order_status !== 'CANCELLED');
+    return {
+      ...slotView(s),
+      capacity: s.capacity_wraps,
+      booked: s.booked_wraps,
+      start_time: s.start_time,
+      end_time: s.end_time,
+      orders: os.length,
+      collected: os.filter((o) => o.order_status === 'COLLECTED').length,
+    };
+  });
+
+  return c.json({
+    run: { ...runView(run), notes: run.notes },
+    slots: slotBreakdown,
+    money: moneyTotals(orders),
+    kitchen: kitchenTotals(orders, items),
+    orders: orders.map((o) => ({
+      id: o.id,
+      order_no: o.order_no,
+      customer_name: o.customer_name,
+      customer_phone: o.customer_phone,
+      slot_id: o.slot_id,
+      slot_label: slotLabel.get(o.slot_id) ?? '',
+      total_cents: o.total_cents,
+      total_wraps: o.total_wraps,
+      payment_method: o.payment_method,
+      payment_status: o.payment_status,
+      order_status: o.order_status,
+      pickup_code: o.pickup_code,
+      source: o.source,
+      bag_count: o.bag_count,
+      collector_type: o.collector_type,
+      collector_name: o.collector_name,
+      proofs: proofs.get(o.id) ?? 0,
+      items: shortItems(itemsByOrder.get(o.id) ?? []),
+      created_at: o.created_at,
+      has_notes: !!(o.customer_note || o.admin_note || (itemsByOrder.get(o.id) ?? []).some((i) => i.comment)),
+    })),
+  });
+});
+
+async function orderDetail(env: Env, origin: string, id: number) {
+  const order = await getOrderById(env.DB, id);
+  if (!order) throw new DomainError('NOT_FOUND', 'Order not found.', 404);
+  const [items, slot, run, proofs, events, slots] = await Promise.all([
+    getOrderItems(env.DB, id),
+    env.DB.prepare('SELECT label FROM run_slots WHERE id = ?').bind(order.slot_id).first<{ label: string }>(),
+    getRun(env.DB, order.run_id),
+    env.DB.prepare('SELECT id, content_type, byte_size, created_at FROM payment_proofs WHERE order_id = ? ORDER BY id DESC').bind(id).all(),
+    env.DB.prepare('SELECT actor, action, detail, created_at FROM order_events WHERE order_id = ? ORDER BY id DESC').bind(id).all(),
+    getSlots(env.DB, order.run_id),
+  ]);
+  const orderUrl = `${origin}/o/${order.public_token}`;
+  const msg = ownerToCustomerText({
+    order,
+    items,
+    slotLabel: slot?.label ?? '',
+    eventDateLabel: formatEventDate(run?.event_date ?? ''),
+    orderUrl,
+    bankDetails: env.BANK_ACCOUNT_DETAILS,
+    pickupLocation: env.PICKUP_LOCATION_TEXT,
+    mapsUrl: env.PICKUP_MAPS_URL,
+    instagram: env.INSTAGRAM_HANDLE,
+  });
+  return {
+    order: { ...order, public_token: undefined, slot_label: slot?.label ?? '', phone_display: order.customer_phone ? displayPhone(order.customer_phone) : '' },
+    items,
+    proofs: proofs.results,
+    events: events.results,
+    slots: slots.map((s) => ({ ...slotView(s), capacity: s.capacity_wraps })),
+    whatsapp: order.customer_phone ? { label: msg.label, url: waLink(order.customer_phone, msg.text), text: msg.text } : null,
+    links: { tracker: orderUrl, receipt: `/admin/orders/${order.id}/receipt` },
+  };
+}
+
+adminRoutes.get('/api/admin/orders/:id', async (c) => {
+  try {
+    return c.json(await orderDetail(c.env, new URL(c.req.url).origin, Number(c.req.param('id'))));
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+adminRoutes.post('/api/admin/orders', async (c) => {
+  try {
+    const b = await parseJson(c, orderBodySchema);
+    let phone = '';
+    if (b.customer_phone) {
+      const p = normalizePhone(b.customer_phone);
+      if (!p) throw new DomainError('BAD_PHONE', 'Customer phone number looks wrong.');
+      phone = p;
+    }
+    const collectorPhone = b.collector_type !== 'SELF' && b.collector_phone ? normalizePhone(b.collector_phone) : null;
+    const { order } = await createOrder(
+      c.env.DB,
+      {
+        run_id: b.run_id,
+        slot_id: b.slot_id,
+        customer_name: b.customer_name,
+        customer_phone: phone,
+        collector_type: b.collector_type,
+        collector_name: b.collector_name ?? null,
+        collector_phone: collectorPhone,
+        payment_method: b.payment_method,
+        customer_note: b.customer_note || null,
+        items: b.items,
+        client_ref: b.client_ref ?? null,
+        bag_count: b.bag_count,
+      },
+      { source: 'ADMIN', markPaid: !!b.mark_paid },
+    );
+    return c.json({ order_no: order.order_no, id: order.id, url: `/admin#order-${order.id}` }, 201);
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+const orderPatchSchema = z.object({
+  slot_id: z.number().int().positive().optional(),
+  bag_count: z.number().int().min(1).max(26).optional(),
+  admin_note: z.string().trim().max(500).nullable().optional(),
+  customer_name: z.string().trim().min(1).max(60).optional(),
+  customer_phone: z.string().trim().max(30).optional(),
+  collector_type: z.enum(['SELF', 'FRIEND', 'DRIVER']).optional(),
+  collector_name: z.string().trim().max(60).nullable().optional(),
+  collector_phone: z.string().trim().max(30).nullable().optional(),
+});
+
+adminRoutes.patch('/api/admin/orders/:id', async (c) => {
+  try {
+    const id = Number(c.req.param('id'));
+    const b = await parseJson(c, orderPatchSchema);
+    if (b.customer_phone !== undefined && b.customer_phone !== '') {
+      const p = normalizePhone(b.customer_phone);
+      if (!p) throw new DomainError('BAD_PHONE', 'Customer phone number looks wrong.');
+      b.customer_phone = p;
+    }
+    if (b.collector_phone) {
+      const p = normalizePhone(b.collector_phone);
+      if (!p) throw new DomainError('BAD_PHONE', 'Collector phone number looks wrong.');
+      b.collector_phone = p;
+    }
+    await updateOrderDetails(c.env.DB, id, b);
+    return c.json(await orderDetail(c.env, new URL(c.req.url).origin, id));
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+adminRoutes.post('/api/admin/orders/:id/actions/:action', async (c) => {
+  try {
+    const id = Number(c.req.param('id'));
+    const action = c.req.param('action') as AdminAction;
+    if (!ADMIN_ACTIONS.includes(action)) throw new DomainError('UNKNOWN_ACTION', 'Unknown action.', 404);
+    let reason: string | null = null;
+    try {
+      const body = (await c.req.json()) as { reason?: unknown };
+      if (typeof body?.reason === 'string') reason = body.reason.trim().slice(0, 300) || null;
+    } catch {
+      /* no body */
+    }
+    await applyAdminAction(c.env.DB, id, action, reason);
+    return c.json(await orderDetail(c.env, new URL(c.req.url).origin, id));
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+adminRoutes.get('/admin/proofs/:id', async (c) => {
+  const row = await c.env.DB.prepare('SELECT content_type, data FROM payment_proofs WHERE id = ?')
+    .bind(Number(c.req.param('id')))
+    .first<{ content_type: string; data: ArrayBuffer | number[] }>();
+  if (!row) return c.notFound();
+  const data = row.data instanceof ArrayBuffer ? row.data : new Uint8Array(row.data as number[]).buffer;
+  return new Response(data, {
+    headers: {
+      'Content-Type': ['image/jpeg', 'image/png', 'image/webp'].includes(row.content_type) ? row.content_type : 'application/octet-stream',
+      'Cache-Control': 'private, max-age=3600',
+      'Content-Disposition': 'inline',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+    },
+  });
+});
+
+// ---------- Menu ----------
+adminRoutes.get('/api/admin/menu', async (c) => c.json(await loadMenu(c.env.DB)));
+
+adminRoutes.patch('/api/admin/menu/items/:code', async (c) => {
+  try {
+    const b = await parseJson(
+      c,
+      z.object({
+        is_available: z.boolean().optional(),
+        price_cents: z.number().int().min(0).max(100000).optional(),
+        description: z.string().trim().max(300).optional(),
+      }),
+    );
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (b.is_available !== undefined) (sets.push('is_available = ?'), vals.push(b.is_available ? 1 : 0));
+    if (b.price_cents !== undefined) (sets.push('price_cents = ?'), vals.push(b.price_cents));
+    if (b.description !== undefined) (sets.push('description = ?'), vals.push(b.description));
+    if (!sets.length) throw new DomainError('NOTHING', 'Nothing to update.');
+    const res = await c.env.DB.prepare(`UPDATE menu_items SET ${sets.join(', ')} WHERE code = ?`).bind(...vals, c.req.param('code')).run();
+    if (res.meta.changes !== 1) throw new DomainError('NOT_FOUND', 'Item not found.', 404);
+    return c.json(await loadMenu(c.env.DB));
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+adminRoutes.patch('/api/admin/menu/modifiers/:code', async (c) => {
+  try {
+    const b = await parseJson(
+      c,
+      z.object({ is_available: z.boolean().optional(), price_delta_cents: z.number().int().min(0).max(100000).optional() }),
+    );
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (b.is_available !== undefined) (sets.push('is_available = ?'), vals.push(b.is_available ? 1 : 0));
+    if (b.price_delta_cents !== undefined) (sets.push('price_delta_cents = ?'), vals.push(b.price_delta_cents));
+    if (!sets.length) throw new DomainError('NOTHING', 'Nothing to update.');
+    const res = await c.env.DB.prepare(`UPDATE modifiers SET ${sets.join(', ')} WHERE code = ?`).bind(...vals, c.req.param('code')).run();
+    if (res.meta.changes !== 1) throw new DomainError('NOT_FOUND', 'Option not found.', 404);
+    return c.json(await loadMenu(c.env.DB));
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+// ---------- Exports ----------
+function csvCell(v: unknown): string {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // spreadsheet formula injection guard
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+adminRoutes.get('/api/admin/runs/:id/export.csv', async (c) => {
+  const runId = Number(c.req.param('id'));
+  const run = await getRun(c.env.DB, runId);
+  if (!run) return c.notFound();
+  const { orders, items } = await runOrdersAndItems(c.env.DB, runId);
+  const slots = new Map((await getSlots(c.env.DB, runId)).map((s) => [s.id, s.label]));
+  const header = [
+    'order_no', 'created_at', 'source', 'customer_name', 'customer_phone', 'pickup_slot', 'collector_type', 'collector_name',
+    'collector_phone', 'payment_method', 'payment_status', 'paid_at', 'order_status', 'order_total_bnd', 'order_wraps', 'bag_count',
+    'item', 'party_config', 'options', 'item_note', 'qty', 'unit_price_bnd', 'line_total_bnd', 'customer_note', 'admin_note',
+  ];
+  const rows = [header.join(',')];
+  const byOrder = new Map<number, OrderItem[]>();
+  for (const i of items) byOrder.set(i.order_id, [...(byOrder.get(i.order_id) ?? []), i]);
+  for (const o of [...orders].reverse()) {
+    for (const i of byOrder.get(o.id) ?? []) {
+      rows.push(
+        [
+          o.order_no, o.created_at, o.source, o.customer_name, o.customer_phone, slots.get(o.slot_id) ?? '', o.collector_type,
+          o.collector_name, o.collector_phone, o.payment_method, o.payment_status, o.paid_at, o.order_status,
+          (o.total_cents / 100).toFixed(2), o.total_wraps, o.bag_count, i.item_name, i.party_config, i.modifiers_label, i.comment,
+          i.quantity, (i.unit_price_cents / 100).toFixed(2), (i.line_total_cents / 100).toFixed(2), o.customer_note, o.admin_note,
+        ]
+          .map(csvCell)
+          .join(','),
+      );
+    }
+  }
+  const filename = `wrapped-${run.event_date}-run${run.id}.csv`;
+  return new Response('﻿' + rows.join('\r\n'), {
+    headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${filename}"`, 'Cache-Control': 'no-store' },
+  });
+});
+
+adminRoutes.get('/api/admin/backup.json', async (c) => {
+  const db = c.env.DB;
+  const tables = ['runs', 'run_slots', 'menu_items', 'modifiers', 'orders', 'order_items', 'order_events'];
+  const results = await db.batch(tables.map((t) => db.prepare(`SELECT * FROM ${t}`)));
+  const proofs = await db.prepare('SELECT id, order_id, content_type, byte_size, created_at FROM payment_proofs').all();
+  const out: Record<string, unknown> = { exported_at: new Date().toISOString(), note: 'Payment screenshots are not included.' };
+  tables.forEach((t, i) => (out[t] = results[i].results));
+  out.payment_proofs = proofs.results;
+  return new Response(JSON.stringify(out, null, 1), {
+    headers: {
+      'Content-Type': 'application/json',
+      'Content-Disposition': `attachment; filename="wrapped-backup-${new Date().toISOString().slice(0, 10)}.json"`,
+      'Cache-Control': 'no-store',
+    },
+  });
+});
+
+// ---------- Printables ----------
+function payTag(o: Order): string {
+  if (o.order_status === 'CANCELLED') return 'CANCELLED';
+  if (o.payment_status === 'PAID') return 'PAID';
+  if (o.payment_method === 'CASH') return `CASH DUE ${formatBnd(o.total_cents)}`;
+  if (o.payment_status === 'PROOF_RECEIVED') return 'CHECK PAYMENT';
+  return 'UNPAID';
+}
+
+function itemsHtml(items: OrderItem[]) {
+  return html`<ul class="p-items">${items.map(
+    (i) => html`<li><span class="q">${i.quantity}×</span> ${i.item_name}${i.modifiers_label ? html`<b class="mods">${i.modifiers_label}</b>` : ''}${
+      i.comment ? html`<i class="cmt">“${i.comment}”</i>` : ''
+    }</li>`,
+  )}</ul>`;
+}
+
+adminRoutes.get('/admin/orders/:id/receipt', async (c) => {
+  const order = await getOrderById(c.env.DB, Number(c.req.param('id')));
+  if (!order) return c.notFound();
+  const [items, run, slot] = await Promise.all([
+    getOrderItems(c.env.DB, order.id),
+    getRun(c.env.DB, order.run_id),
+    c.env.DB.prepare('SELECT label FROM run_slots WHERE id = ?').bind(order.slot_id).first<{ label: string }>(),
+  ]);
+  return c.html(
+    page({
+      title: `Receipt ${order.order_no}`,
+      noindex: true,
+      bodyClass: 'print receipt',
+      scripts: ['/print.js'],
+      body: html`<div class="ticket">
+  <div class="center"><strong class="big">WRAPPED</strong><br>@${c.env.INSTAGRAM_HANDLE ?? 'shawarma.bn'}</div>
+  <hr>
+  <div class="big">${order.order_no}</div>
+  <div>${formatEventDate(run?.event_date ?? '')} · ${slot?.label ?? ''}</div>
+  <div>${order.customer_name}${order.customer_phone ? ` · ${displayPhone(order.customer_phone)}` : ''}</div>
+  ${order.collector_type !== 'SELF' ? html`<div>Collector: ${order.collector_name ?? ''} (${order.collector_type})</div>` : ''}
+  <hr>
+  ${itemsHtml(items)}
+  <hr>
+  <div class="row between"><span>Total</span><strong>${formatBnd(order.total_cents)}</strong></div>
+  <div class="row between"><span>Payment</span><strong>${payTag(order)}</strong></div>
+  <div class="row between"><span>Bags</span><strong>${order.bag_count}</strong></div>
+  ${order.customer_note ? html`<p>Note: ${order.customer_note}</p>` : ''}
+  <p class="center">Thank you! 🐈‍⬛</p>
+</div>
+<button class="btn noprint" id="print-btn">Print</button>`,
+    }),
+  );
+});
+
+adminRoutes.get('/admin/runs/:id/labels', async (c) => {
+  const runId = Number(c.req.param('id'));
+  const run = await getRun(c.env.DB, runId);
+  if (!run) return c.notFound();
+  const { orders, items } = await runOrdersAndItems(c.env.DB, runId);
+  const slots = await getSlots(c.env.DB, runId);
+  const slotLabel = new Map(slots.map((s) => [s.id, s.label]));
+  const slotOrder = new Map(slots.map((s, i) => [s.id, i]));
+  const byOrder = new Map<number, OrderItem[]>();
+  for (const i of items) byOrder.set(i.order_id, [...(byOrder.get(i.order_id) ?? []), i]);
+  const slotFilter = c.req.query('slot') ? Number(c.req.query('slot')) : null;
+  const active = orders
+    .filter((o) => o.order_status !== 'CANCELLED' && (slotFilter === null || o.slot_id === slotFilter))
+    .sort((a, b) => (slotOrder.get(a.slot_id) ?? 0) - (slotOrder.get(b.slot_id) ?? 0) || a.id - b.id);
+  const labels = active.flatMap((o) =>
+    Array.from({ length: o.bag_count }, (_, b) => ({ o, bag: o.bag_count > 1 ? ` / ${String.fromCharCode(65 + b)}` : '' })),
+  );
+  return c.html(
+    page({
+      title: `Labels — ${run.name}`,
+      noindex: true,
+      bodyClass: 'print labels',
+      scripts: ['/print.js'],
+      body: html`<div class="noprint label-bar"><a href="/admin">← Dashboard</a> <strong>${labels.length} labels</strong> <button class="btn" id="print-btn">Print</button></div>
+<div class="label-grid">
+${labels.map(
+  ({ o, bag }) => html`<div class="bag-label">
+  <div class="row between"><strong class="big">${o.order_no}${bag}</strong><span class="tag">${payTag(o)}</span></div>
+  <div><strong>${o.customer_name}</strong> · ${slotLabel.get(o.slot_id) ?? ''}</div>
+  ${o.collector_type !== 'SELF' ? html`<div>Collector: ${o.collector_name ?? ''}</div>` : ''}
+  ${itemsHtml(byOrder.get(o.id) ?? [])}
+  <div class="small">Code ${o.pickup_code}${o.customer_note ? html` · ${o.customer_note}` : ''}</div>
+</div>`,
+)}
+</div>
+${labels.length === 0 ? html`<p class="center">No active orders.</p>` : raw('')}`,
+    }),
+  );
+});
+

@@ -1,0 +1,31 @@
+name = "wrapped-order"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Static files (CSS + browser JS) served straight from Cloudflare's edge.
+[assets]
+directory = "public"
+
+[[d1_databases]]
+binding = "DB"
+# A NEW database, so the older "wrapped-production" (earlier bot) is never touched.
+# Create it once with `npx wrangler d1 create wrapped-orders` and paste the id below.
+database_name = "wrapped-orders"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "db/migrations"
+
+[vars]
+# The WhatsApp number customers message (country code + number, digits only).
+# Customers tap a wa.me link to this number; nothing is registered with Meta.
+BUSINESS_WHATSAPP = "6737500246"
+# Shown publicly before payment (general area only).
+PICKUP_AREA_TEXT = "Rimba, Bandar Seri Begawan"
+# Released to the customer only after payment is verified (or for cash orders).
+PICKUP_LOCATION_TEXT = "Wrapped @ Jalan 24, Perumahan Rimba, Bandar Seri Begawan"
+PICKUP_MAPS_URL = "https://maps.google.com/?q=Jalan+24+Perumahan+Rimba+Brunei"
+INSTAGRAM_HANDLE = "shawarma.bn"
+
+# Secrets (set with `npx wrangler secret put NAME`, never commit values):
+#   ADMIN_TOKEN           owner dashboard password (long random string)
+#   BANK_ACCOUNT_DETAILS  e.g. "BIBD 00-000-00-0000000 (Perusahaan Wrapped)"
