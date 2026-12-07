@@ -10,6 +10,8 @@ import {
   createOrder,
   getOrderById,
   getOrderItems,
+  getWalkInSlotId,
+  pickupReleased,
   updateOrderDetails,
   type AdminAction,
 } from '../db/orders';
@@ -18,11 +20,12 @@ import { kitchenTotals, moneyTotals } from '../domain/kitchen';
 import { ownerToCustomerText, waLink } from '../domain/messages';
 import { displayPhone, normalizePhone } from '../domain/phone';
 import { formatBnd } from '../domain/pricing';
+import { buildReceiptModel } from '../domain/receipt';
 import { DomainError, type Order, type OrderItem, type Run, type Slot } from '../domain/types';
-import { CAT_LOGO, formatEventDate, jsonData, page } from '../views/layout';
+import { CAT_LOGO, formatDateTime, formatEventDate, jsonData, page } from '../views/layout';
 import { ADMIN_COOKIE, adminConfigured, requireAdmin, safeEqual, sessionValue } from './auth';
 import { errorResponse, publicConfig, runView, slotView } from './public';
-import { orderBodySchema, zodMessage } from './schemas';
+import { cartLineSchema, orderBodySchema, zodMessage } from './schemas';
 
 export const adminRoutes = new Hono<AppEnv>();
 
@@ -88,6 +91,8 @@ adminRoutes.get('/admin', (c) =>
       body: html`<div id="admin-root"><p class="muted center">Loading…</p></div>
 ${jsonData('admin-config', publicConfig(c.env))}`,
       scripts: ['/admin.js'],
+      modules: ['/admin-print.js'],
+      manifest: true,
     }),
   ),
 );
@@ -97,7 +102,7 @@ adminRoutes.get('/admin/new-order', async (c) => {
   const run = Number.isInteger(runId) ? await getRun(c.env.DB, runId) : null;
   if (!run) return c.redirect('/admin', 302);
   const { menu, modifiers } = await loadMenu(c.env.DB);
-  const slots = (await getSlots(c.env.DB, run.id)).map(slotView);
+  const slots = (await getSlots(c.env.DB, run.id)).filter((s) => s.kind !== 'WALK_IN').map(slotView);
   return c.html(
     page({
       title: 'New order — Wrapped Admin',
@@ -166,7 +171,8 @@ const runCreateSchema = z.object({
   capacity_wraps: z.number().int().min(0).max(5000).default(200),
   orders_open_at: z.string().max(40).nullable().optional(),
   orders_close_at: z.string().max(40).nullable().optional(),
-  status: z.enum(['DRAFT', 'OPEN']).default('DRAFT'),
+  /** CLOSED = counter-only day (till sales, not on the online shop). */
+  status: z.enum(['DRAFT', 'OPEN', 'CLOSED']).default('DRAFT'),
   notes: z.string().max(500).nullable().optional(),
   slots: z
     .object({
@@ -365,6 +371,7 @@ adminRoutes.get('/api/admin/runs/:id/dashboard', async (c) => {
   for (const i of items) itemsByOrder.set(i.order_id, [...(itemsByOrder.get(i.order_id) ?? []), i]);
   const proofs = new Map(proofCounts.results.map((p) => [p.order_id, p.n]));
   const slotLabel = new Map(slots.map((s) => [s.id, s.label]));
+  const walkInSlots = new Set(slots.filter((s) => s.kind === 'WALK_IN').map((s) => s.id));
 
   const slotBreakdown = slots.map((s) => {
     const os = orders.filter((o) => o.slot_id === s.id && o.order_status !== 'CANCELLED');
@@ -398,6 +405,7 @@ adminRoutes.get('/api/admin/runs/:id/dashboard', async (c) => {
       order_status: o.order_status,
       pickup_code: o.pickup_code,
       source: o.source,
+      walk_in: walkInSlots.has(o.slot_id),
       bag_count: o.bag_count,
       collector_type: o.collector_type,
       collector_name: o.collector_name,
@@ -440,6 +448,7 @@ async function orderDetail(env: Env, origin: string, id: number) {
     slots: slots.map((s) => ({ ...slotView(s), capacity: s.capacity_wraps })),
     whatsapp: order.customer_phone ? { label: msg.label, url: waLink(order.customer_phone, msg.text), text: msg.text } : null,
     links: { tracker: orderUrl, receipt: `/admin/orders/${order.id}/receipt` },
+    walk_in: slots.some((s) => s.id === order.slot_id && s.kind === 'WALK_IN'),
   };
 }
 
@@ -552,6 +561,136 @@ adminRoutes.get('/admin/proofs/:id', async (c) => {
     },
   });
 });
+
+// ---------- Till (counter sales) & receipt printing ----------
+async function receiptFor(env: Env, origin: string, order: Order) {
+  const [items, slot, run] = await Promise.all([
+    getOrderItems(env.DB, order.id),
+    env.DB.prepare('SELECT label, kind FROM run_slots WHERE id = ?').bind(order.slot_id).first<{ label: string; kind: string }>(),
+    getRun(env.DB, order.run_id),
+  ]);
+  return buildReceiptModel({
+    order,
+    items,
+    walkIn: slot?.kind === 'WALK_IN',
+    slotLabel: slot?.label ?? '',
+    eventDateLabel: formatEventDate(run?.event_date ?? ''),
+    url: `${origin}/o/${order.public_token}`,
+    instagram: env.INSTAGRAM_HANDLE ?? 'shawarma.bn',
+    pickupReleased: pickupReleased(order),
+    money: formatBnd,
+    createdLabel: formatDateTime(order.created_at),
+  });
+}
+
+adminRoutes.get('/api/admin/orders/:id/receipt.json', async (c) => {
+  const order = await getOrderById(c.env.DB, Number(c.req.param('id')));
+  if (!order) return c.json({ error: 'NOT_FOUND', message: 'Order not found.' }, 404);
+  return c.json({ receipt: await receiptFor(c.env, new URL(c.req.url).origin, order) });
+});
+
+const posSaleSchema = z.object({
+  run_id: z.number().int().positive(),
+  items: z.array(cartLineSchema).min(1, 'The cart is empty.').max(30),
+  payment_method: z.enum(['CASH', 'BANK_TRANSFER']),
+  cash_tendered_cents: z.number().int().min(0).max(1_000_000).nullable().optional(),
+  customer_name: z.string().trim().max(60).optional(),
+  customer_phone: z.string().trim().max(30).optional(),
+  note: z.string().trim().max(300).optional(),
+  client_ref: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+});
+
+/** A sale at the counter: paid now, handed over now. Uses the run's hidden walk-in slot; wraps still count against the run. */
+adminRoutes.post('/api/admin/pos/sale', async (c) => {
+  try {
+    const b = await parseJson(c, posSaleSchema);
+    let phone = '';
+    if (b.customer_phone) {
+      const p = normalizePhone(b.customer_phone);
+      if (!p) throw new DomainError('BAD_PHONE', 'Customer phone number looks wrong.');
+      phone = p;
+    }
+    if (!(await getRun(c.env.DB, b.run_id))) throw new DomainError('RUN_NOT_FOUND', 'Run not found.', 404);
+    const slotId = await getWalkInSlotId(c.env.DB, b.run_id);
+    const { order, duplicate } = await createOrder(
+      c.env.DB,
+      {
+        run_id: b.run_id,
+        slot_id: slotId,
+        customer_name: b.customer_name || 'Walk-in',
+        customer_phone: phone,
+        collector_type: 'SELF',
+        payment_method: b.payment_method,
+        customer_note: b.note || null,
+        items: b.items,
+        client_ref: b.client_ref,
+        cash_tendered_cents: b.payment_method === 'CASH' ? b.cash_tendered_cents ?? null : null,
+      },
+      { source: 'ADMIN', markPaid: true, collectNow: true },
+    );
+    const origin = new URL(c.req.url).origin;
+    const receipt = await receiptFor(c.env, origin, order);
+    const whatsapp = order.customer_phone
+      ? waLink(order.customer_phone, `Thank you for buying from Wrapped! 🌯 Your receipt (${order.order_no}): ${receipt.url}`)
+      : null;
+    return c.json({ order: { id: order.id, order_no: order.order_no }, receipt, whatsapp, duplicate }, duplicate ? 200 : 201);
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+/**
+ * Auto-print feed for the till: new online orders and verified payments after a cursor
+ * (an order_events id). Without ?after it only returns the current cursor, so a freshly
+ * opened tablet never prints the whole history.
+ */
+adminRoutes.get('/api/admin/print-feed', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  const db = c.env.DB;
+  const max = (await db.prepare('SELECT COALESCE(MAX(id), 0) AS m FROM order_events').first<{ m: number }>())!.m;
+  const afterRaw = c.req.query('after');
+  const after = afterRaw !== undefined && /^\d+$/.test(afterRaw) ? Number(afterRaw) : null;
+  // No cursor yet, or a cursor from a database that was since reset: start from "now".
+  if (after === null || after > max) return c.json({ cursor: max, jobs: [] });
+  const LIMIT = 20;
+  const rows = await db
+    .prepare(
+      `SELECT e.id AS event_id, e.action, e.order_id FROM order_events e JOIN orders o ON o.id = e.order_id
+       WHERE e.id > ?1 AND e.id <= ?2 AND ((e.action = 'created' AND o.source = 'WEB') OR e.action = 'mark_paid')
+       ORDER BY e.id LIMIT ${LIMIT}`,
+    )
+    .bind(after, max)
+    .all<{ event_id: number; action: string; order_id: number }>();
+  const origin = new URL(c.req.url).origin;
+  const jobs = [];
+  for (const r of rows.results) {
+    const order = await getOrderById(db, r.order_id);
+    if (!order) continue;
+    jobs.push({
+      event_id: r.event_id,
+      kind: r.action === 'created' ? 'new_online_order' : 'payment_verified',
+      order_id: order.id,
+      order_no: order.order_no,
+      receipt: await receiptFor(c.env, origin, order),
+    });
+  }
+  const cursor = rows.results.length === LIMIT ? rows.results[rows.results.length - 1].event_id : max;
+  return c.json({ cursor, jobs });
+});
+
+adminRoutes.get('/admin/pos', (c) =>
+  c.html(
+    page({
+      title: 'Wrapped Till',
+      noindex: true,
+      bodyClass: 'pos',
+      manifest: true,
+      body: html`<div id="pos-root"><p class="muted center">Loading the till…</p></div>
+${jsonData('pos-config', publicConfig(c.env))}`,
+      modules: ['/pos.js'],
+    }),
+  ),
+);
 
 // ---------- Menu ----------
 adminRoutes.get('/api/admin/menu', async (c) => c.json(await loadMenu(c.env.DB)));
@@ -680,27 +819,32 @@ adminRoutes.get('/admin/orders/:id/receipt', async (c) => {
   const [items, run, slot] = await Promise.all([
     getOrderItems(c.env.DB, order.id),
     getRun(c.env.DB, order.run_id),
-    c.env.DB.prepare('SELECT label FROM run_slots WHERE id = ?').bind(order.slot_id).first<{ label: string }>(),
+    c.env.DB.prepare('SELECT label, kind FROM run_slots WHERE id = ?').bind(order.slot_id).first<{ label: string; kind: string }>(),
   ]);
+  const narrow = c.req.query('w') === '58';
   return c.html(
     page({
       title: `Receipt ${order.order_no}`,
       noindex: true,
-      bodyClass: 'print receipt',
+      bodyClass: `print receipt${narrow ? ' w58' : ''}`,
       scripts: ['/print.js'],
       body: html`<div class="ticket">
-  <div class="center"><strong class="big">WRAPPED</strong><br>@${c.env.INSTAGRAM_HANDLE ?? 'shawarma.bn'}</div>
+  <div class="center"><img class="ticket-logo" src="/brand/receipt-logo.png" alt=""><br><strong class="big">WRAPPED</strong><br>@${c.env.INSTAGRAM_HANDLE ?? 'shawarma.bn'}</div>
   <hr>
   <div class="big">${order.order_no}</div>
-  <div>${formatEventDate(run?.event_date ?? '')} · ${slot?.label ?? ''}</div>
+  <div>${slot?.kind === 'WALK_IN' ? html`Counter sale · ${formatDateTime(order.created_at)}` : html`${formatEventDate(run?.event_date ?? '')} · ${slot?.label ?? ''}`}</div>
   <div>${order.customer_name}${order.customer_phone ? ` · ${displayPhone(order.customer_phone)}` : ''}</div>
   ${order.collector_type !== 'SELF' ? html`<div>Collector: ${order.collector_name ?? ''} (${order.collector_type})</div>` : ''}
   <hr>
   ${itemsHtml(items)}
   <hr>
   <div class="row between"><span>Total</span><strong>${formatBnd(order.total_cents)}</strong></div>
+  ${order.payment_status === 'PAID' && order.cash_tendered_cents != null
+    ? html`<div class="row between"><span>Cash</span><span>${formatBnd(order.cash_tendered_cents)}</span></div>
+  <div class="row between"><span>Change</span><strong>${formatBnd(order.cash_tendered_cents - order.total_cents)}</strong></div>`
+    : ''}
   <div class="row between"><span>Payment</span><strong>${payTag(order)}</strong></div>
-  <div class="row between"><span>Bags</span><strong>${order.bag_count}</strong></div>
+  ${slot?.kind === 'WALK_IN' ? '' : html`<div class="row between"><span>Bags</span><strong>${order.bag_count}</strong></div>`}
   ${order.customer_note ? html`<p>Note: ${order.customer_note}</p>` : ''}
   <p class="center">Thank you! 🐈‍⬛</p>
 </div>
@@ -720,8 +864,9 @@ adminRoutes.get('/admin/runs/:id/labels', async (c) => {
   const byOrder = new Map<number, OrderItem[]>();
   for (const i of items) byOrder.set(i.order_id, [...(byOrder.get(i.order_id) ?? []), i]);
   const slotFilter = c.req.query('slot') ? Number(c.req.query('slot')) : null;
+  const walkIn = new Set(slots.filter((s) => s.kind === 'WALK_IN').map((s) => s.id));
   const active = orders
-    .filter((o) => o.order_status !== 'CANCELLED' && (slotFilter === null || o.slot_id === slotFilter))
+    .filter((o) => o.order_status !== 'CANCELLED' && !walkIn.has(o.slot_id) && (slotFilter === null || o.slot_id === slotFilter))
     .sort((a, b) => (slotOrder.get(a.slot_id) ?? 0) - (slotOrder.get(b.slot_id) ?? 0) || a.id - b.id);
   const labels = active.flatMap((o) =>
     Array.from({ length: o.bag_count }, (_, b) => ({ o, bag: o.bag_count > 1 ? ` / ${String.fromCharCode(65 + b)}` : '' })),

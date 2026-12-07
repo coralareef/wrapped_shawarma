@@ -52,6 +52,7 @@ export interface Slot {
   booked_wraps: number;
   is_active: number;
   sort_order: number;
+  kind: 'PICKUP' | 'WALK_IN';
 }
 
 export interface Order {
@@ -84,6 +85,7 @@ export interface Order {
   ready_at: string | null;
   collected_at: string | null;
   cancelled_at: string | null;
+  cash_tendered_cents: number | null;
 }
 
 export interface OrderItem {

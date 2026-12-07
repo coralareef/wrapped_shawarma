@@ -126,6 +126,7 @@
           )
         : null,
       h('span', { class: 'grow' }),
+      h('a', { href: '/admin/pos', class: 'btn sm', id: 'open-till' }, '🧾 Till'),
       st.runId ? h('a', { href: `/admin/new-order?run=${st.runId}`, class: 'btn sm primary' }, '+ Order') : null,
       h('a', { href: '/admin/logout' }, 'Log out'),
     );
@@ -139,11 +140,8 @@
   }
 
   function logo() {
-    const i = h('img', { src: 'data:image/svg+xml,' + encodeURIComponent(LOGO_SVG), alt: 'Wrapped', class: 'logo' });
-    return i;
+    return h('img', { src: '/brand/roundel.png', alt: 'Wrapped', class: 'logo' });
   }
-  const LOGO_SVG =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M10 26 L14 6 L26 18 Q32 16 38 18 L50 6 L54 26 Q58 34 54 44 Q46 58 32 58 Q18 58 10 44 Q6 34 10 26Z" fill="#141414"/><ellipse cx="23" cy="34" rx="5" ry="6" fill="#F4A940"/><ellipse cx="41" cy="34" rx="5" ry="6" fill="#F4A940"/><path d="M29 44 L35 44 L32 47Z" fill="#C92A12"/></svg>';
 
   function runCard() {
     const { run, money: m } = st.dash;
@@ -403,7 +401,9 @@
           h('strong', {}, o.customer_name),
           o.phone_display ? h('div', {}, o.phone_display) : null,
           o.collector_type !== 'SELF' ? h('div', { class: 'small' }, `Collector (${o.collector_type.toLowerCase()}): ${o.collector_name || ''} ${o.collector_phone ? '+' + o.collector_phone : ''}`) : null,
-          h('div', { style: 'margin-top:.5rem' }, h('span', { class: 'muted small' }, 'Pickup '), h('strong', {}, o.slot_label), o.bag_count > 1 ? ` · ${o.bag_count} bags` : ''),
+          d.walk_in
+            ? h('div', { style: 'margin-top:.5rem' }, h('strong', {}, 'Counter sale'), ` · ${when(o.created_at)}`)
+            : h('div', { style: 'margin-top:.5rem' }, h('span', { class: 'muted small' }, 'Pickup '), h('strong', {}, o.slot_label), o.bag_count > 1 ? ` · ${o.bag_count} bags` : ''),
         ),
         h('div', {}, h('div', { class: 'muted small' }, 'Pickup code (ask collector)'), h('div', { class: 'code-big' }, o.pickup_code)),
       ),
@@ -450,7 +450,24 @@
       h(
         'div',
         { class: 'actions' },
-        h('a', { class: 'btn sm', href: d.links.receipt, target: '_blank' }, '🖨 Receipt'),
+        h(
+          'button',
+          {
+            class: 'btn sm',
+            id: 'print-order',
+            onclick: async () => {
+              // Uses the printer set up on this device (Till → Printer); falls back to the printable page.
+              try {
+                if (!window.WrappedPrinter) throw new Error('no printer module');
+                await window.WrappedPrinter.printOrder(o.id);
+              } catch (e) {
+                if (e.message !== 'no printer module') toast(`${e.message} Opening the printable receipt instead.`, true);
+                window.open(d.links.receipt, '_blank');
+              }
+            },
+          },
+          '🖨 Print receipt',
+        ),
         h('a', { class: 'btn sm', href: d.links.tracker, target: '_blank', rel: 'noopener noreferrer' }, 'Customer page'),
         h(
           'button',
@@ -556,11 +573,11 @@
             h(
               'tr',
               {},
-              h('td', {}, s.label, s.active ? '' : ' (off)'),
+              h('td', {}, s.label, s.active || s.kind === 'WALK_IN' ? '' : ' (off)'),
               h('td', {}, s.orders),
-              h('td', {}, `${s.booked} / ${s.capacity}`),
+              h('td', {}, s.kind === 'WALK_IN' ? `${s.booked}` : `${s.booked} / ${s.capacity}`),
               h('td', {}, `${s.collected} / ${s.orders}`),
-              h('td', {}, h('a', { href: `/admin/runs/${run.id}/labels?slot=${s.id}`, target: '_blank' }, 'labels')),
+              h('td', {}, s.kind === 'WALK_IN' ? '' : h('a', { href: `/admin/runs/${run.id}/labels?slot=${s.id}`, target: '_blank' }, 'labels')),
             ),
           ),
         ),
@@ -592,7 +609,7 @@
         toast('Run saved');
         await refresh();
       });
-    const slotRows = st.dash.slots.map((s) => {
+    const slotRows = st.dash.slots.filter((s) => s.kind !== 'WALK_IN').map((s) => {
       const cap = h('input', { type: 'number', min: '0', value: String(s.capacity) });
       return h(
         'tr',
@@ -612,7 +629,7 @@
       );
     });
     const ns = { start: h('input', { type: 'time', value: '20:00' }), end: h('input', { type: 'time', value: '21:00' }), cap: h('input', { type: 'number', min: '0', value: '30' }) };
-    const slotTotal = st.dash.slots.filter((s) => s.active).reduce((a, s) => a + s.capacity, 0);
+    const slotTotal = st.dash.slots.filter((s) => s.active && s.kind !== 'WALK_IN').reduce((a, s) => a + s.capacity, 0);
     return h(
       'section',
       { class: 'grid2' },

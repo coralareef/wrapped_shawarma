@@ -18,7 +18,11 @@ Cloudflare Workers + D1 (SQLite) + Hono + Zod + TypeScript. Server-rendered HTML
 - `src/routes/public.ts` — `/` shop, `/o/:token` customer order page, `/api/public/*`
 - `src/routes/admin.ts` + `auth.ts` — `/admin*`, `/api/admin/*`, receipts, labels, CSV, backup, proof images
 - `public/shop.js` (shop + admin manual order), `public/admin.js`, `public/order.js`, `public/app.css`
-- `db/migrations/` — schema (0001) and menu seed (0002). New changes = new numbered migration.
+- Till + printing: `/admin/pos` → `public/pos.js` (ES module); `public/escpos.js` (receipt → ESC/POS bytes, pure,
+  tested in `tests/escpos.test.ts`); `public/printer.js` (BLE / USB / RawBT / print-dialog + auto-print station);
+  `src/domain/receipt.ts` (server-built receipt model); `/api/admin/pos/sale`, `/api/admin/print-feed`
+- `public/brand/` logos/icons, `public/fonts/` Fraunces (OFL), `public/vendor/qrcode.js` (MIT), `public/manifest.webmanifest`
+- `db/migrations/` — schema (0001), menu seed (0002), walk-in slot + cash tendered (0003). New changes = new numbered migration.
 - `tests/` — Vitest on a real local D1 (Miniflare via `getPlatformProxy`); `scripts/e2e.mjs` Playwright browser test
 
 ## Invariants (tests cover these — keep them green)
@@ -36,6 +40,8 @@ Cloudflare Workers + D1 (SQLite) + Hono + Zod + TypeScript. Server-rendered HTML
 8. Admin: `ADMIN_TOKEN` (min 12 chars) via Bearer or HttpOnly SameSite=Strict cookie; browser writes also need
    `X-Requested-With: wrapped-admin`. Missing token = locked (fail closed).
 9. No secrets, real customer data or bank screenshots in Git or fixtures.
+10. Till sales use the run's hidden walk-in slot (`kind = 'WALK_IN'`, never shown or bookable online) and still count
+    against the run's wraps. Receipts never print a pickup code that the customer page would not show.
 
 ## Commands
 - `npm run verify` — repo checks + typecheck + tests (run before every commit)

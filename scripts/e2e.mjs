@@ -194,6 +194,122 @@ try {
   await admin.waitForFunction((n) => parseInt(document.querySelector('.amain strong').textContent, 10) === n + 1, leftBefore2);
   void before;
 
+  // ---------- Till on a tablet, with a (mock) Bluetooth receipt printer ----------
+  step('till: log in on a tablet-sized screen');
+  const tab = await browser.newContext({ viewport: { width: 900, height: 560 }, deviceScaleFactor: 1, hasTouch: true });
+  const till = await tab.newPage();
+  till.on('pageerror', (e) => errors.push('till: ' + e.message));
+  till.on('console', (m) => m.type() === 'error' && errors.push('till: ' + m.text()));
+  till.on('dialog', (d) => d.accept());
+  await till.addInitScript(() => {
+    // A fake BLE thermal printer: records every byte the till sends.
+    window.__printed = [];
+    window.__opened = [];
+    window.__wrappedOpenUrl = (u) => window.__opened.push(u);
+    const ch = {
+      properties: { write: false, writeWithoutResponse: true },
+      async writeValueWithoutResponse(v) {
+        for (const b of v) window.__printed.push(b);
+      },
+    };
+    const server = {
+      async getPrimaryService(uuid) {
+        if (uuid === '000018f0-0000-1000-8000-00805f9b34fb') return { getCharacteristics: async () => [ch] };
+        throw new Error('NotFoundError');
+      },
+    };
+    const device = { name: 'MockPrinter-58', gatt: { connect: async () => server, disconnect() {} }, addEventListener() {} };
+    Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: { requestDevice: async () => device, getDevices: async () => [] } });
+  });
+  const printedText = () => till.evaluate(() => String.fromCharCode(...window.__printed));
+  await till.goto(BASE + '/admin/login');
+  await till.fill('input[name=token]', TOKEN);
+  await till.click('button[type=submit]');
+  await till.goto(BASE + '/admin/pos');
+  await till.waitForSelector('.menu-tile');
+
+  step('till: connect printer + test print');
+  await till.click('#printer-chip'); // "Connect printer"
+  await till.waitForSelector('#printer-chip.ok');
+  assert((await till.textContent('#printer-chip')).includes('MockPrinter-58'), 'printer chip shows the printer');
+  await till.click('#tab-printer');
+  await till.click('#test-print');
+  await till.waitForFunction(() => String.fromCharCode(...window.__printed).includes('@shawarma.bn'), null, { timeout: 20000 });
+  assert((await printedText()).includes('Printer test'), 'test page printed');
+  await shot(till, '11-till-printer');
+  await till.evaluate(() => (window.__printed.length = 0));
+
+  step('till: ring up a counter sale');
+  await till.click('#tab-sell');
+  await till.click('.menu-tile[data-code=CLASSIC_SHAWARMA]');
+  await till.click('.menu-tile[data-code=CLASSIC_SHAWARMA]');
+  await till.click('.menu-tile[data-code=PARTY_SHAWARMA]');
+  await till.getByRole('button', { name: 'Mixed 5 + 5' }).click();
+  await till.click('.menu-tile[data-code=DRINK_COCA_COLA]');
+  await till.locator('.line-name', { hasText: 'Classic Shawarma' }).click();
+  await till.locator('.sheet .chip', { hasText: 'Extra Spicy' }).click();
+  await till.locator('.sheet').getByRole('button', { name: 'Done' }).click();
+  assert((await till.textContent('#cart-total')) === 'B$56.00', `till total B$56.00, got ${await till.textContent('#cart-total')}`);
+  assert(!/\bnull\b|undefined/.test(await till.locator('.pos-cart').innerText()), 'no null/undefined in cart');
+  await shot(till, '12-till-cart');
+  await till.click('#pay-cash');
+  await till.locator('.sheet .chip', { hasText: 'B$100.00' }).click();
+  await shot(till, '13-till-cash');
+  await till.click('#confirm-cash');
+  await till.waitForSelector('.big-change');
+  assert((await till.textContent('.big-change')).includes('B$44.00'), 'change B$44.00');
+  const saleNo = (await till.textContent('.sheet h2')).match(/WR-[\w-]+/)[0];
+  await till.waitForFunction((no) => { const t = String.fromCharCode(...window.__printed); return t.includes(no) && t.includes('See you next run'); }, saleNo, { timeout: 20000 });
+  const saleBytes = await printedText();
+  assert(saleBytes.includes('Change') && saleBytes.includes('B$44.00') && saleBytes.includes('Mixed: 5 Classic + 5 Meaty'), `receipt has change + party choice: ${saleBytes.replace(/[^\x20-\x7e\n]/g, '')}`);
+  assert(!saleBytes.includes('PICKUP CODE'), 'counter receipt has no pickup code');
+  await till.getByRole('button', { name: /Show e-receipt QR/ }).click();
+  await shot(till, '14-till-sale-done');
+  await till.click('#new-sale');
+  step(`till: sold ${saleNo}, receipt printed automatically`);
+
+  step('till: new online order prints by itself');
+  await till.evaluate(() => (window.__printed.length = 0));
+  const st2 = await (await fetch(`${BASE}/api/public/storefront`)).json();
+  const webRes = await fetch(`${BASE}/api/public/orders`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      run_id: st2.run.id, slot_id: st2.slots.find((x) => x.left >= 1).id, customer_name: 'Auto Print', customer_phone: '8' + String(Date.now()).slice(-6),
+      collector_type: 'SELF', payment_method: 'CASH', items: [{ item_code: 'MEATY_SHAWARMA', quantity: 1, comment: 'extra napkins' }],
+    }),
+  });
+  const webNo = (await webRes.json()).order_no;
+  await till.waitForFunction((no) => { const t = String.fromCharCode(...window.__printed); return t.includes(no) && t.includes('See you next run'); }, webNo, { timeout: 30000 });
+  const webBytes = await printedText();
+  assert(webBytes.includes('NEW ONLINE ORDER') && webBytes.includes('"extra napkins"') && webBytes.includes('CASH DUE'), 'online order ticket content');
+  step(`till: ${webNo} printed automatically`);
+
+  step('till: pickups — take cash and hand over');
+  await till.click('#tab-pickups');
+  await till.fill('.search', 'Auto Print');
+  await till.locator('.pcard', { hasText: webNo }).getByRole('button', { name: /Took B\$5\.00/ }).click();
+  await till.waitForSelector(`.pcard[data-order="${webNo}"] .pill.ok`);
+  await shot(till, '15-till-pickups');
+
+  step('till: RawBT mode hands the receipt to the RawBT app');
+  await till.click('#tab-printer');
+  await till.locator('label.conn-opt', { hasText: 'RawBT' }).click();
+  await till.click('#tab-pickups');
+  await till.fill('.search', 'Auto Print');
+  await till.locator('.pcard', { hasText: webNo }).getByRole('button', { name: /Print/ }).click();
+  await till.waitForFunction(() => window.__opened.length > 0);
+  const rawbt = await till.evaluate(() => window.__opened[0]);
+  assert(rawbt.startsWith('rawbt:base64,'), 'rawbt url');
+  assert(Buffer.from(rawbt.slice('rawbt:base64,'.length), 'base64').toString('latin1').includes(webNo), 'rawbt payload is the receipt');
+
+  step('till: dashboard shows the counter sale');
+  await admin.goto(`${BASE}/admin`);
+  await admin.getByRole('button', { name: /^All/ }).click();
+  await admin.locator('.ocard', { hasText: saleNo }).click();
+  await admin.waitForSelector('.sheet :text("Counter sale")');
+  await admin.keyboard.press('Escape');
+
   step('anonymous cannot see proofs or admin api');
   const anon = await browser.newContext();
   const r1 = await anon.request.get(`${BASE}/admin/proofs/1`, { maxRedirects: 0 });

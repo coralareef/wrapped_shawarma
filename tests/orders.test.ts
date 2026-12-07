@@ -231,3 +231,30 @@ describe('payment + fulfilment state machine', () => {
     expect(slots.map((s) => s.booked_wraps)).toEqual([6, 4]);
   });
 });
+
+describe('order numbers across runs', () => {
+  it('stay unique when several runs share a date, even after a date edit', async () => {
+    const { db, dispose } = await createTestDb();
+    try {
+      const a = await createRun(db, { event_date: '2027-03-01' });
+      const b = await createRun(db, { event_date: '2027-03-01' });
+      const c = await createRun(db, { event_date: '2027-03-02' });
+      const o1 = await createOrder(db, baseOrder(a.runId, a.slotIds[0]), { source: 'WEB' });
+      const o2 = await createOrder(db, baseOrder(b.runId, b.slotIds[0], { customer_phone: '6738000002' }), { source: 'WEB' });
+      expect(o1.order.order_no).toBe('WR-20270301-001');
+      expect(o2.order.order_no).toBe('WR-20270301B-001');
+      // Run C moves onto the same date: its next number would clash with nothing, but A's could; both still succeed.
+      await db.prepare("UPDATE runs SET event_date = '2027-03-01' WHERE id = ?").bind(c.runId).run();
+      await db.prepare("UPDATE runs SET event_date = '2027-03-05' WHERE id = ?").bind(a.runId).run();
+      const o3 = await createOrder(db, baseOrder(b.runId, b.slotIds[0], { customer_phone: '6738000003' }), { source: 'WEB' });
+      // B is now the first run on 03-01, so its plain number 002 is free; it gets WR-20270301-002.
+      expect(o3.order.order_no).toBe('WR-20270301-002');
+      await db.prepare("UPDATE runs SET event_date = '2027-03-01' WHERE id = ?").bind(a.runId).run();
+      const o4 = await createOrder(db, baseOrder(a.runId, a.slotIds[0], { customer_phone: '6738000004' }), { source: 'WEB' });
+      // A is first on 03-01 again; WR-20270301-002 is taken by B, so the fallback form is used.
+      expect(o4.order.order_no).toBe(`WR-20270301-R${a.runId}-002`);
+    } finally {
+      await dispose();
+    }
+  });
+});

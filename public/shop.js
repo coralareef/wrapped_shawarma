@@ -100,6 +100,7 @@
       return h(
         'section',
         { class: 'hero' },
+        h('img', { class: 'hero-cat', src: '/brand/cat-peek.png', alt: '' }),
         h('h1', {}, 'No preorders open right now'),
         h('p', { class: 'meta' }, `Follow @${cfg.instagram} for the next drop.`),
         cfg.business_whatsapp ? h('a', { class: 'btn wa', href: `https://wa.me/${cfg.business_whatsapp}`, target: '_blank', rel: 'noopener noreferrer' }, 'Message us on WhatsApp') : null,
@@ -113,6 +114,7 @@
     return h(
       'section',
       { class: 'hero' },
+      h('img', { class: 'hero-cat', src: '/brand/cat-peek.png', alt: '' }),
       h('h1', {}, run.name),
       h('div', { class: 'meta' }, `Pickup ${run.event_date_label} · ${data.config.pickup_area}`),
       badge,

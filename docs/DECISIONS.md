@@ -2,6 +2,37 @@
 
 Dated record of choices that change behaviour. Newest first within each date.
 
+## 2026-12-07 — owner answers, tablet till, receipt printing, new brand
+
+**Owner answers:** WhatsApp **7500246 is correct**. Party Sets: **block paid extras** (kept). Unpaid transfer orders
+**keep their wraps until the owner cancels** (no auto-expiry). **Everyone may pay cash on pickup.** The old bot is
+**unused**, so deploying over the `wrapped-order` worker is fine. New colours #c92c10 red, #105387 blue, #fef2dc cream;
+cat logos supplied; headings in Cooper BT bold.
+
+14. **Till (`/admin/pos`) instead of Loyverse.** Counter sales are ordinary orders (`source = ADMIN`), recorded PAID and
+    COLLECTED in one transaction (`createOrder` with `markPaid` + `collectNow`), so stock, money totals, CSV and the
+    kitchen view include them with no double entry. They use one hidden **walk-in slot per run**
+    (`run_slots.kind = 'WALK_IN'`, `is_active = 0`, unique index; huge slot capacity) and still count against the run's
+    wrap limit, so the till can never oversell preorders. Cash tendered is stored (`orders.cash_tendered_cents`) and
+    must be ≥ total. A **counter-only day** is a run created as `CLOSED` (till yes, online shop no).
+15. **Order numbers stay unique across runs on the same date:** 2nd/3rd run gets a letter (`WR-20261220B-001`); if a
+    date edit would ever cause a clash the insert retries as `WR-<date>-R<run id>-NNN`. (Before this, two runs on one
+    date crashed on the second order.)
+16. **Receipts are ESC/POS bytes built in the browser** (`public/escpos.js`, unit-tested): ASCII only, 32/48 columns,
+    logo and QR printed as raster images (works on cheap printers without QR support). Transports in
+    `public/printer.js`: Web Bluetooth (BLE) and WebUSB print silently; Bluetooth-Classic printers go through the free
+    **RawBT** Android app (`rawbt:base64,` link, one tap — Chrome blocks app links without a tap); fallback is the
+    printable HTML receipt + Android print dialog. No paid service, no native app, no build step.
+17. **Auto-print feed:** `GET /api/admin/print-feed?after=<order_events.id>` returns new **online** orders and (optional)
+    verified payments with a server-built receipt model. No cursor = start from now (a fresh tablet never prints the
+    history). The cursor and the "to print" queue live in the tablet's localStorage; a Web Lock keeps one printing tab
+    per tablet. Owner-entered and till orders are not in the feed (they print where they are made).
+18. **Pickup codes on paper follow the screen rule:** printed only when the order is paid or cash; never for counter
+    sales. Unpaid transfers print in reverse video ("UNPAID - transfer").
+19. **Fonts:** Cooper BT is a paid licence, so headings use **Fraunces** (SIL OFL, self-hosted, soft/"wonky" axes on),
+    with `"Cooper BT", "Cooper Black"` first in the font stack so a licensed copy is used if installed.
+20. **Home-screen app:** web manifest with the roundel icon, start URL `/admin/pos`; screen wake lock on the till.
+
 ## 2026-12-07 — v1 build
 
 **Inputs reconciled.** Two AI-generated briefs were supplied: a "master prompt" (audit-first, references files such as
@@ -18,7 +49,7 @@ from this environment (no Cloudflare access) — status unknown.
    break. Cost: messages to customers are one tap, not automatic.
    *Later option:* WhatsApp Cloud API on a separate new number for automatic notifications / chat ordering, reusing
    the same order engine. Needs Meta setup + a cost decision.
-2. **Business WhatsApp = `6737500246`** (wrangler var `BUSINESS_WHATSAPP`). Owner wrote "I think" — **confirm before go-live.**
+2. **Business WhatsApp = `6737500246`** (wrangler var `BUSINESS_WHATSAPP`). Owner wrote "I think"; **confirmed** by the owner later the same day.
    The other number on the new menu artwork (+673 8664607) is not used. Neither number is registered or changed anywhere.
 3. **Payment screenshots stored in D1** (BLOB table `payment_proofs`), compressed in the browser to ≤1.9 MB JPEG, type
    checked by magic bytes, max 5 per order, viewable only by the admin. Avoids needing R2.
@@ -43,11 +74,8 @@ from this environment (no Cloudflare access) — status unknown.
 
 ## Open questions for the owner
 
-1. Is **+673 750 0246** the WhatsApp number customers should message?
-2. Party Sets: should Extra Meat / Extra Garlic be allowed? At what price per set?
-3. Should unpaid bank-transfer orders auto-cancel after some hours to free wraps?
-4. Allow **Cash on pickup** for everyone, or only some customers / Runs?
-5. Is the old `wrapped-order` worker still used by anything? (Deploying replaces it; rollback is available.)
+1. Which receipt printer model do you have (or plan to buy)? Decides Bluetooth (automatic) vs RawBT (one tap).
+2. Paid extras on Party Sets stay blocked; if you ever want them, what price per set?
 
 ## Not done in v1 (from the briefs)
 

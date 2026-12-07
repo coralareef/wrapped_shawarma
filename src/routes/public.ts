@@ -37,7 +37,13 @@ export function sniffImageType(bytes: Uint8Array): string | null {
 }
 
 export function slotView(slot: Slot) {
-  return { id: slot.id, label: slot.label, left: Math.max(slot.capacity_wraps - slot.booked_wraps, 0), active: !!slot.is_active };
+  return {
+    id: slot.id,
+    label: slot.label,
+    left: Math.max(slot.capacity_wraps - slot.booked_wraps, 0),
+    active: !!slot.is_active,
+    kind: slot.kind ?? 'PICKUP',
+  };
 }
 
 export function runView(run: Run, now = new Date()) {
@@ -61,7 +67,7 @@ export function runView(run: Run, now = new Date()) {
 async function storefrontData(env: Env) {
   const run = await getStorefrontRun(env.DB);
   const { menu, modifiers } = await loadMenu(env.DB);
-  const slots = run ? (await getSlots(env.DB, run.id)).filter((s) => s.is_active).map(slotView) : [];
+  const slots = run ? (await getSlots(env.DB, run.id)).filter((s) => s.is_active && s.kind !== 'WALK_IN').map(slotView) : [];
   return {
     run: run ? runView(run) : null,
     slots,
@@ -188,7 +194,7 @@ publicRoutes.get('/o/:token', async (c) => {
   if (!order) return c.notFound();
   const [items, slot, run] = await Promise.all([
     getOrderItems(c.env.DB, order.id),
-    c.env.DB.prepare('SELECT label FROM run_slots WHERE id = ?').bind(order.slot_id).first<{ label: string }>(),
+    c.env.DB.prepare('SELECT label, kind FROM run_slots WHERE id = ?').bind(order.slot_id).first<{ label: string; kind: string }>(),
     c.env.DB.prepare('SELECT event_date, name FROM runs WHERE id = ?').bind(order.run_id).first<{ event_date: string; name: string }>(),
   ]);
   const origin = new URL(c.req.url).origin;
@@ -201,7 +207,8 @@ publicRoutes.get('/o/:token', async (c) => {
         customerToBusinessText({ order, items, slotLabel: slot?.label ?? '', eventDateLabel, orderUrl }),
       )
     : null;
-  const released = pickupReleased(order);
+  const walkIn = slot?.kind === 'WALK_IN';
+  const released = pickupReleased(order) && !walkIn;
   const pay = paymentLabel(order);
   const isNew = c.req.query('new') === '1';
   const uploadError = UPLOAD_ERRORS[c.req.query('upload_error') ?? ''] ?? null;
@@ -230,9 +237,11 @@ publicRoutes.get('/o/:token', async (c) => {
     <section class="card">
       <div class="row between wrap-row"><div><div class="muted small">Order</div><h1 class="order-no">${order.order_no}</h1></div>
       <span class="pill ${pay.tone}" id="pay-pill">${pay.text}</span></div>
-      <p class="status-line"><strong>${orderStatusLabel(order)}</strong></p>
+      <p class="status-line"><strong>${walkIn && order.order_status === 'COLLECTED' ? 'Bought at the Wrapped counter — thank you!' : orderStatusLabel(order)}</strong></p>
       <dl class="kv">
-        <dt>Pickup</dt><dd>${eventDateLabel}, ${slot?.label ?? ''}</dd>
+        ${walkIn
+          ? html`<dt>Date</dt><dd>${formatDateTime(order.created_at)}</dd>`
+          : html`<dt>Pickup</dt><dd>${eventDateLabel}, ${slot?.label ?? ''}</dd>`}
         <dt>Name</dt><dd>${order.customer_name}</dd>
         ${order.collector_type !== 'SELF'
           ? html`<dt>Collector</dt><dd>${order.collector_name} (${order.collector_type === 'DRIVER' ? 'driver' : 'friend'})${
@@ -281,6 +290,10 @@ publicRoutes.get('/o/:token', async (c) => {
         )}
       </ul>
       <div class="row between total"><span>Total</span><strong>${formatBnd(order.total_cents)}</strong></div>
+      ${order.payment_status === 'PAID' && order.cash_tendered_cents != null
+        ? html`<div class="row between"><span>Cash</span><span>${formatBnd(order.cash_tendered_cents)}</span></div>
+      <div class="row between"><span>Change</span><span>${formatBnd(order.cash_tendered_cents - order.total_cents)}</span></div>`
+        : ''}
       ${order.customer_note ? html`<p class="note">Note: ${order.customer_note}</p>` : ''}
     </section>
 

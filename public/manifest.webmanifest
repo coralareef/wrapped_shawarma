@@ -1,0 +1,17 @@
+{
+  "name": "Wrapped Till",
+  "short_name": "Wrapped",
+  "description": "Wrapped shawarma till, orders and receipt printing",
+  "start_url": "/admin/pos",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fef2dc",
+  "theme_color": "#c92c10",
+  "icons": [
+    { "src": "/brand/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/brand/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/brand/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/brand/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

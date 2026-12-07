@@ -1,0 +1,2 @@
+Fraunces (https://github.com/undercasetype/Fraunces) by Undercase Type, SIL Open Font License 1.1.
+Used as a free stand-in for Cooper BT (commercial) in headings. Latin subset, weights 700-900, SOFT/WONK axes.

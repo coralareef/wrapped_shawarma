@@ -25,12 +25,16 @@ export interface CreateOrderInput {
   items: CartLineInput[];
   client_ref?: string | null;
   bag_count?: number;
+  /** Cash handed over at the till (for change on the receipt). */
+  cash_tendered_cents?: number | null;
 }
 
 export interface CreateOrderOptions {
   source: 'WEB' | 'ADMIN';
   /** Admin only: record the order as already paid (e.g. cash taken, transfer seen). */
   markPaid?: boolean;
+  /** Admin only (till sale): the customer takes the food now. Requires markPaid. */
+  collectNow?: boolean;
   now?: Date;
 }
 
@@ -49,6 +53,7 @@ function randomPickupCode(): string {
 }
 
 const isCheckFailure = (e: unknown) => /CHECK constraint failed/i.test(String((e as Error)?.message ?? e));
+const isOrderNoDuplicate = (e: unknown) => /UNIQUE constraint failed: orders\.order_no/i.test(String((e as Error)?.message ?? e));
 const isClientRefDuplicate = (e: unknown) =>
   /UNIQUE constraint failed: orders\.client_ref/i.test(String((e as Error)?.message ?? e));
 
@@ -149,10 +154,16 @@ export async function createOrder(
   const pickupCode = randomPickupCode();
   const nowIso = now.toISOString();
   const markPaid = isAdmin && !!opts.markPaid;
+  const collectNow = markPaid && !!opts.collectNow;
+  if (input.cash_tendered_cents != null && input.cash_tendered_cents < cart.total_cents) {
+    throw new DomainError('CASH_SHORT', 'Cash given is less than the total.');
+  }
   const allowClosed = isAdmin ? 1 : 0;
   const w = cart.total_wraps;
 
-  const stmts: D1PreparedStatement[] = [
+  // Order numbers: WR-<date>-NNN; a 2nd/3rd run on the same date gets a letter (WR-<date>B-NNN).
+  // If a run's date was edited and a number would clash, the retry uses the run id (WR-<date>-R<id>-NNN).
+  const buildStmts = (fallbackNo: boolean): D1PreparedStatement[] => [
     // A non-accepting run gets capacity+1 added, which violates the CHECK and aborts the batch.
     db
       .prepare(
@@ -176,9 +187,13 @@ export async function createOrder(
            order_no, public_token, client_ref, run_id, slot_id, source, customer_name, customer_phone,
            total_wraps, total_cents, payment_method, payment_status, paid_at, order_status,
            collector_type, collector_name, collector_phone, pickup_code, bag_count, customer_note,
-           created_at, updated_at)
-         SELECT 'WR-' || replace(event_date, '-', '') || '-' || printf('%03d', last_order_seq),
-           ?1, ?2, id, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'PLACED', ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18
+           created_at, updated_at, collected_at, cash_tendered_cents)
+         SELECT 'WR-' || replace(event_date, '-', '') ||
+           CASE WHEN ?23 = 1 THEN '-R' || id
+                WHEN (SELECT COUNT(*) FROM runs r2 WHERE r2.event_date = runs.event_date AND r2.id < runs.id) = 0 THEN ''
+                ELSE char(65 + (SELECT COUNT(*) FROM runs r2 WHERE r2.event_date = runs.event_date AND r2.id < runs.id))
+           END || '-' || printf('%03d', last_order_seq),
+           ?1, ?2, id, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?20, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18, ?21, ?22
          FROM runs WHERE id = ?19`,
       )
       .bind(
@@ -201,6 +216,10 @@ export async function createOrder(
         input.customer_note ?? null,
         nowIso,
         input.run_id,
+        collectNow ? 'COLLECTED' : 'PLACED',
+        collectNow ? nowIso : null,
+        input.cash_tendered_cents ?? null,
+        fallbackNo ? 1 : 0,
       ),
     ...cart.lines.map((l, i) =>
       db
@@ -232,14 +251,19 @@ export async function createOrder(
       )
       .bind(
         isAdmin ? 'admin' : 'customer',
-        `${opts.source} order, ${w} wraps${markPaid ? ', recorded as paid' : ''}`,
+        `${opts.source} order, ${w} wraps${markPaid ? ', recorded as paid' : ''}${collectNow ? ', collected at the counter' : ''}`,
         nowIso,
         token,
       ),
   ];
 
   try {
-    await db.batch(stmts);
+    try {
+      await db.batch(buildStmts(false));
+    } catch (e) {
+      if (!isOrderNoDuplicate(e)) throw e;
+      await db.batch(buildStmts(true));
+    }
   } catch (e) {
     if (isClientRefDuplicate(e) && input.client_ref) {
       const existing = await db.prepare('SELECT * FROM orders WHERE client_ref = ?').bind(input.client_ref).first<Order>();
@@ -521,4 +545,21 @@ export async function updateOrderDetails(db: D1Database, orderId: number, patch:
   }
   if (changes.length) await logEvent(db, orderId, 'admin', 'edit', changes.join('; '));
   return (await getOrderById(db, orderId))!;
+}
+
+/** The run's hidden counter slot used by the till (created on first use; one per run). */
+export async function getWalkInSlotId(db: D1Database, runId: number): Promise<number> {
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO run_slots (run_id, label, start_time, end_time, capacity_wraps, is_active, sort_order, kind)
+       VALUES (?, 'Walk-in (counter)', '00:00', '23:59', 100000, 0, 999, 'WALK_IN')`,
+    )
+    .bind(runId)
+    .run();
+  const row = await db
+    .prepare("SELECT id FROM run_slots WHERE run_id = ? AND kind = 'WALK_IN'")
+    .bind(runId)
+    .first<{ id: number }>();
+  if (!row) throw new DomainError('RUN_NOT_FOUND', 'Run not found.', 404);
+  return row.id;
 }

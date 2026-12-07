@@ -3,27 +3,41 @@ import type { HtmlEscapedString } from 'hono/utils/html';
 
 type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
-export const CAT_LOGO = raw(`<svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
-  <path d="M10 26 L14 6 L26 18 Q32 16 38 18 L50 6 L54 26 Q58 34 54 44 Q46 58 32 58 Q18 58 10 44 Q6 34 10 26Z" fill="#141414"/>
-  <ellipse cx="23" cy="34" rx="5" ry="6" fill="#F4A940"/><ellipse cx="41" cy="34" rx="5" ry="6" fill="#F4A940"/>
-  <ellipse cx="24" cy="35" rx="1.8" ry="4" fill="#141414"/><ellipse cx="42" cy="35" rx="1.8" ry="4" fill="#141414"/>
-  <path d="M29 44 L35 44 L32 47Z" fill="#C92A12"/>
-</svg>`);
+export const CAT_LOGO = raw('<img class="logo" src="/brand/roundel.png" width="56" height="56" alt="Wrapped">');
+export const CAT_HERO = raw('<img class="hero-cat" src="/brand/cat-wrap.png" width="454" height="374" alt="">');
 
-export function page(opts: { title: string; body: Html; scripts?: string[]; noindex?: boolean; bodyClass?: string }) {
+const ASSET_VERSION = '2';
+
+export function page(opts: {
+  title: string;
+  body: Html;
+  scripts?: string[];
+  /** ES modules (type="module"), e.g. the till and the printer code. */
+  modules?: string[];
+  noindex?: boolean;
+  bodyClass?: string;
+  /** Link the web app manifest so the page can be added to the tablet's home screen. */
+  manifest?: boolean;
+}) {
+  const v = ASSET_VERSION;
   return html`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#C92A12">
+<meta name="theme-color" content="#c92c10">
 ${opts.noindex ? raw('<meta name="robots" content="noindex, nofollow">') : ''}
 <title>${opts.title}</title>
-<link rel="stylesheet" href="/app.css?v=1">
+<link rel="icon" type="image/png" href="/brand/favicon.png">
+<link rel="apple-touch-icon" href="/brand/icon-192.png">
+${opts.manifest ? raw('<link rel="manifest" href="/manifest.webmanifest">') : ''}
+<link rel="preload" href="/fonts/fraunces-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css?v=${v}">
 </head>
 <body class="${opts.bodyClass ?? ''}">
 ${opts.body}
-${raw((opts.scripts ?? []).map((s) => `<script src="${s}?v=1" defer></script>`).join('\n'))}
+${raw((opts.scripts ?? []).map((s) => `<script src="${s}?v=${v}" defer></script>`).join('\n'))}
+${raw((opts.modules ?? []).map((s) => `<script type="module" src="${s}?v=${v}"></script>`).join('\n'))}
 </body>
 </html>`;
 }
