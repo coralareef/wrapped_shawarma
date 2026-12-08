@@ -68,12 +68,12 @@ try {
   await page.locator('.sheet').getByRole('button', { name: /^Add 2/ }).click();
 
   // 3. Party set (mixed) + drink
-  step('add Party Set (mixed) + Sprite');
+  step('add Party Set (mixed) + 7-Up');
   await page.locator('article.item', { hasText: 'Party Set' }).getByRole('button', { name: 'Add' }).click();
   assert(await page.locator('.sheet button.btn.primary').isDisabled(), 'party set needs a config');
   await page.locator('.sheet label.option', { hasText: 'Mixed' }).click();
   await page.locator('.sheet').getByRole('button', { name: /^Add 1/ }).click();
-  await page.locator('article.item', { hasText: 'Sprite' }).getByRole('button', { name: 'Add' }).click();
+  await page.locator('article.item', { hasText: '7-Up' }).getByRole('button', { name: 'Add' }).click();
 
   // 4. Checkout
   step('checkout');

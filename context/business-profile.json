@@ -87,6 +87,26 @@
       "description": "Chilled Coca-Cola."
     },
     {
+      "code": "DRINK_7UP",
+      "name": "7-Up",
+      "category": "DRINK",
+      "price_bnd": 1.0,
+      "price_cents": 100,
+      "wrap_units": 0,
+      "allow_modifiers": false,
+      "description": "Chilled."
+    },
+    {
+      "code": "DRINK_SOYA",
+      "name": "Soya Bean Milk",
+      "category": "DRINK",
+      "price_bnd": 1.0,
+      "price_cents": 100,
+      "wrap_units": 0,
+      "allow_modifiers": false,
+      "description": "Chilled."
+    },
+    {
       "code": "DRINK_SPRITE",
       "name": "Sprite",
       "category": "DRINK",
@@ -94,7 +114,8 @@
       "price_cents": 100,
       "wrap_units": 0,
       "allow_modifiers": false,
-      "description": "Chilled Sprite."
+      "description": "Chilled Sprite.",
+      "offered": false
     },
     {
       "code": "DRINK_FANTA",
@@ -104,7 +125,8 @@
       "price_cents": 100,
       "wrap_units": 0,
       "allow_modifiers": false,
-      "description": "Chilled Fanta."
+      "description": "Chilled Fanta.",
+      "offered": false
     },
     {
       "code": "DRINK_SUCI",
@@ -114,7 +136,8 @@
       "price_cents": 100,
       "wrap_units": 0,
       "allow_modifiers": false,
-      "description": "Bottled Suci mineral water."
+      "description": "Bottled Suci mineral water.",
+      "offered": false
     },
     {
       "code": "DRINK_HEAVEN_EARTH",
@@ -124,7 +147,8 @@
       "price_cents": 100,
       "wrap_units": 0,
       "allow_modifiers": false,
-      "description": "Heaven and Earth Ice Lemon Tea."
+      "description": "Heaven and Earth Ice Lemon Tea.",
+      "offered": false
     }
   ],
   "modifiers": [

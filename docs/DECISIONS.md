@@ -32,6 +32,12 @@ cat logos supplied; headings in Cooper BT bold.
 19. **Fonts:** superseded by entry 21.
 20. **Home-screen app:** web manifest (cat icon, start URL `/admin/pos`); screen wake lock on the till.
 
+## 2026-12-08 — drinks
+
+27. **Drinks on offer:** Coca-Cola, 7-Up (replaces Sprite) and Soya Bean Milk, all B$1.00 (Soya price is a placeholder;
+    the owner changes prices in the Menu tab). Fanta, Suci Water, Heaven and Earth and Sprite are switched off, not
+    deleted, so past orders keep their names (migration 0004).
+
 ## 2026-12-07 — brand v2, receipts, till fit, installable app
 
 21. **Fonts:** "Cooper BT" is a paid Bitstream licence, so the site self-hosts **Cooper\*** (indestructible type, SIL OFL —

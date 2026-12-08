@@ -5,7 +5,7 @@
  *  - no secrets / local state committed
  */
 import { execSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 let failed = false;
 const fail = (m) => {
@@ -30,7 +30,12 @@ for (const f of [
 }
 
 const profile = JSON.parse(readFileSync('context/business-profile.json', 'utf8'));
-const seed = readFileSync('db/migrations/0002_seed_menu.sql', 'utf8');
+// Menu items can be added by later migrations, so check the seed and every migration after it.
+const seed = readdirSync('db/migrations')
+  .filter((f) => f.endsWith('.sql') && f >= '0002')
+  .sort()
+  .map((f) => readFileSync(`db/migrations/${f}`, 'utf8'))
+  .join('\n');
 for (const item of profile.menu) {
   const m = seed.match(new RegExp(`\\('${item.code}',[^\\n]*?, (\\d+), (\\d+), ([01]), [01], \\d+\\)`));
   if (!m) fail(`seed missing ${item.code}`);
