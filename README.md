@@ -58,6 +58,9 @@ during a Run; the screen is kept awake.
 
 ![Receipt samples](docs/receipt-samples.png)
 
+**Print many receipts at once:** dashboard **Orders → 🖨 Print receipts** (or Till → **Pickups**). Filter by pickup time,
+tick orders, print. Each has the pickup code (unpaid transfers get it once you mark them paid). Works on a phone too.
+
 ### Which printer setting to choose
 
 | Your printer | Choose | Taps per receipt |
@@ -151,6 +154,8 @@ every push to `main` then runs the tests and deploys (`.github/workflows/deploy.
 
 ## Backups and recovery
 
+- Before an update or a busy day, on the laptop: `npx wrangler d1 export wrapped-orders --remote --output=backup.sql`
+  (everything, including payment screenshots). It holds customer details: keep it private, never in Git.
 - **Export CSV** per Run and **Full backup** (JSON, without screenshots) from the Kitchen tab.
 - Cloudflare D1 Time Travel can restore the database to any minute in the last 7 days (free plan) /
   30 days (paid): `npx wrangler d1 time-travel restore wrapped-orders --timestamp=<ISO time>`.

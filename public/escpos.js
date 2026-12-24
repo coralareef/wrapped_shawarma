@@ -186,7 +186,7 @@ export class EscPos {
 
 /**
  * Builds one receipt from the server's receipt model.
- * opts: { paper: 58|80, logo: 1-bit image|null, qr: boolean, banner: string, openDrawer: boolean }
+ * opts: { paper: 58|80, logo: 1-bit image|null, qr: boolean, banner: string, staffNote: string, openDrawer: boolean }
  */
 export function buildReceipt(r, opts = {}) {
   const p = new EscPos(opts.paper ?? 58);
@@ -221,7 +221,10 @@ export function buildReceipt(r, opts = {}) {
   if (!r.walk_in) p.line(`Bags: ${r.bags}`);
   if (r.pickup_code && r.status !== 'COLLECTED' && r.status !== 'CANCELLED') {
     p.feed(1).align('center').line('PICKUP CODE').bold(true).size(2, 2).line(r.pickup_code).size(1, 1).bold(false).align('left');
+  } else if (!r.walk_in && !r.paid && !r.pickup_code && r.status !== 'CANCELLED') {
+    p.line('Pickup code: after payment');
   }
+  if (opts.staffNote) p.feed(1).bold(true).lines(wrapText(`STAFF NOTE: ${opts.staffNote}`, cols)).bold(false);
   if (r.note) p.feed(1).lines(wrapText(`Note: ${r.note}`, cols));
   p.rule();
   p.align('center');

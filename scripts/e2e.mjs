@@ -305,6 +305,27 @@ try {
   assert(rawbt.startsWith('rawbt:base64,'), 'rawbt url');
   assert(Buffer.from(rawbt.slice('rawbt:base64,'.length), 'base64').toString('latin1').includes(webNo), 'rawbt payload is the receipt');
 
+  step('print receipts: tick orders and print them all, on a phone-sized screen');
+  await till.setViewportSize({ width: 390, height: 760 });
+  await till.evaluate(() => localStorage.setItem('wrapped.printer.settings', JSON.stringify({ connection: 'bluetooth' })));
+  await till.goto(`${BASE}/admin`);
+  await till.click('#print-receipts');
+  await till.waitForSelector('.pr-row');
+  await till.click('#pr-connect');
+  await till.waitForSelector('.pill.ok');
+  await till.click('#pr-none');
+  assert(await till.locator('#pr-print').isDisabled(), 'nothing ticked, nothing to print');
+  await till.locator('.pr-row:not(.done) input').nth(0).check();
+  await till.locator('.pr-row:not(.done) input').nth(1).check();
+  const picked = await till.locator('.pr-row:has(input:checked)').evaluateAll((els) => els.map((e) => e.dataset.order));
+  await shot(till, '16-print-receipts');
+  await till.click('#pr-print');
+  await till.waitForSelector('#pr-message:has-text("Sent 2 receipts")', { timeout: 60000 });
+  const many = await printedText();
+  assert(picked.length === 2 && picked.every((no) => many.includes(`Order ${no}`)), `both ticked receipts printed: ${picked}`);
+  assert(many.split('WRAPPED').length === 3, 'only the ticked receipts printed');
+  assert((await till.locator('.pr-row.done').count()) === 2, 'printed orders are marked');
+
   step('till: dashboard shows the counter sale');
   await admin.goto(`${BASE}/admin`);
   await admin.getByRole('button', { name: /^All/ }).click();

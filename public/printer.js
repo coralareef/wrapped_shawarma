@@ -248,10 +248,10 @@ async function logoFor(paper) {
 }
 
 /** ESC/POS bytes for one receipt with the current settings. */
-export async function receiptBytes(receipt, { banner = '', cash = false } = {}) {
+export async function receiptBytes(receipt, { banner = '', cash = false, staffNote = '', textOnly = false } = {}) {
   const s = loadSettings();
-  const logo = s.logo ? await logoFor(s.paper) : null;
-  const one = buildReceipt(receipt, { paper: s.paper, logo, qr: s.qr, banner, openDrawer: cash && s.drawer });
+  const logo = s.logo && !textOnly ? await logoFor(s.paper) : null;
+  const one = buildReceipt(receipt, { paper: s.paper, logo, qr: s.qr && !textOnly, banner, staffNote, openDrawer: cash && s.drawer });
   const copies = Math.min(Math.max(Number(s.copies) || 1, 1), 3);
   if (copies === 1) return one;
   const out = new Uint8Array(one.length * copies);
@@ -306,6 +306,44 @@ export async function printReceipts(items) {
   let o = 0;
   for (const p of parts) (all.set(p, o), (o += p.length));
   await sendBytes(all);
+}
+
+// One RawBT hand-over travels inside a link, and Android refuses very long links.
+const RAWBT_MAX_BYTES = 60000;
+
+/**
+ * Prints a long list one receipt at a time, so a jam or lost connection only affects the rest.
+ * Bluetooth/USB prints everything; RawBT sends as many as fit in one tap (call again for the rest).
+ * onSent(item) runs after each receipt is handed to the printer. shouldStop() ends the run early.
+ */
+export async function printMany(items, { onSent = () => {}, shouldStop = () => false } = {}) {
+  const s = loadSettings();
+  if (s.connection === 'browser') throw new Error('Use the receipts page to print with the print dialog.');
+  if (s.connection === 'rawbt') {
+    const parts = [];
+    const batch = [];
+    let total = 0;
+    for (const it of items) {
+      const b = await receiptBytes(it.receipt, it);
+      if (batch.length && total + b.length > RAWBT_MAX_BYTES) break;
+      parts.push(b);
+      batch.push(it);
+      total += b.length;
+    }
+    const all = new Uint8Array(total);
+    let o = 0;
+    for (const p of parts) (all.set(p, o), (o += p.length));
+    await sendBytes(all);
+    batch.forEach(onSent);
+    return;
+  }
+  for (const it of items) {
+    if (shouldStop()) return;
+    await sendBytes(await receiptBytes(it.receipt, it));
+    onSent(it);
+    // Cheap Bluetooth printers have a tiny memory and no "slow down" signal: let the paper catch up.
+    if (s.connection === 'bluetooth') await sleep(1500);
+  }
 }
 
 export async function printTestPage() {

@@ -560,6 +560,7 @@ function pickupsTab() {
   return h(
     'div',
     { class: 'pos-pickups' },
+    h('div', { class: 'actions' }, h('a', { class: 'btn dark', href: `/admin/print?run=${st.runId}` }, '🖨 Print many receipts')),
     h('input', {
       class: 'search',
       placeholder: 'Search pickup code, name, order no. or phone',

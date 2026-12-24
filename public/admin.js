@@ -243,6 +243,12 @@
       {},
       h(
         'div',
+        { class: 'actions' },
+        h('a', { class: 'btn dark', id: 'print-receipts', href: `/admin/print?run=${st.dash.run.id}` }, '🖨 Print receipts'),
+        h('a', { class: 'btn', href: '/api/admin/backup.json' }, '⬇ Full backup'),
+      ),
+      h(
+        'div',
         { class: 'chips', style: 'margin-bottom:.5rem' },
         FILTERS.map(([k, label, fn]) => {
           const n = orders.filter(fn).length;
@@ -527,7 +533,8 @@
       h(
         'div',
         { class: 'actions' },
-        h('a', { class: 'btn dark', href: `/admin/runs/${run.id}/labels`, target: '_blank' }, '🖨 Print bag labels'),
+        h('a', { class: 'btn dark', href: `/admin/print?run=${run.id}` }, '🖨 Print receipts'),
+        h('a', { class: 'btn', href: `/admin/runs/${run.id}/labels`, target: '_blank' }, '🏷 Print bag labels'),
         h('a', { class: 'btn', href: `/api/admin/runs/${run.id}/export.csv` }, '⬇ Export CSV'),
         h('a', { class: 'btn', href: '/api/admin/backup.json' }, '⬇ Full backup'),
       ),

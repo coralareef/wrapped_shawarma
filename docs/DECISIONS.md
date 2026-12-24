@@ -32,6 +32,14 @@ cat logos supplied; headings in Cooper BT bold.
 19. **Fonts:** superseded by entry 21.
 20. **Home-screen app:** web manifest (cat icon, start URL `/admin/pos`); screen wake lock on the till.
 
+## 2026-12-24 — print many receipts
+
+28. **Bulk printing:** `/admin/print?run=` lists a run's preorders in pickup order with tick boxes; Bluetooth/USB sends
+    one receipt at a time (can be stopped and resumed), RawBT gets at most 60 KB per tap, the print dialog gets one page
+    per receipt. "Printed" marks live in the device's localStorage; nothing is written to orders.
+29. **Pickup code on every version:** the print-dialog receipt was missing it. Unpaid transfers still print
+    "Pickup code: after payment" (invariant 10). The owner's private note prints only when ticked.
+
 ## 2026-12-08 — drinks
 
 27. **Drinks on offer:** Coca-Cola, 7-Up (replaces Sprite) and Soya Bean Milk, all B$1.00 (Soya price is a placeholder;

@@ -20,7 +20,7 @@ import { kitchenTotals, moneyTotals } from '../domain/kitchen';
 import { ownerToCustomerText, waLink } from '../domain/messages';
 import { displayPhone, normalizePhone } from '../domain/phone';
 import { formatBnd } from '../domain/pricing';
-import { buildReceiptModel } from '../domain/receipt';
+import { buildReceiptModel, type ReceiptModel } from '../domain/receipt';
 import { DomainError, type Order, type OrderItem, type Run, type Slot } from '../domain/types';
 import { CAT_LOGO, formatDateTime, formatEventDate, jsonData, page } from '../views/layout';
 import { ADMIN_COOKIE, adminConfigured, requireAdmin, safeEqual, sessionValue } from './auth';
@@ -813,42 +813,125 @@ function itemsHtml(items: OrderItem[]) {
   )}</ul>`;
 }
 
+/** One receipt as HTML, for printing through the phone's / computer's own print dialog. */
+function ticketHtml(r: ReceiptModel, staffNote = '') {
+  const active = r.status !== 'CANCELLED' && r.status !== 'COLLECTED';
+  return html`<div class="ticket">
+  <div class="center"><img class="ticket-logo" src="/brand/receipt-logo.png" alt=""><br><strong class="big">WRAPPED</strong><br>@${r.instagram}</div>
+  <hr>
+  <div class="big">${r.order_no}</div>
+  <div>${r.walk_in ? 'Counter sale · ' : ''}${r.when_label}</div>
+  <div>${r.customer_name}${r.phone ? ` · ${r.phone}` : ''}</div>
+  ${r.collector ? html`<div>Collector: ${r.collector}</div>` : ''}
+  <hr>
+  <ul class="p-items">${r.lines.map(
+    (l) => html`<li><div class="row between"><span><span class="q">${l.qty}×</span> ${l.name}</span><span>${formatBnd(l.total_cents)}</span></div>${
+      l.detail ? html`<b class="mods">${l.detail}</b>` : ''
+    }${l.comment ? html`<i class="cmt">“${l.comment}”</i>` : ''}</li>`,
+  )}</ul>
+  <hr>
+  <div class="row between"><span>Total</span><strong>${formatBnd(r.total_cents)}</strong></div>
+  ${r.cash_tendered_cents != null
+    ? html`<div class="row between"><span>Cash</span><span>${formatBnd(r.cash_tendered_cents)}</span></div>
+  <div class="row between"><span>Change</span><strong>${formatBnd(r.change_cents ?? 0)}</strong></div>`
+    : ''}
+  <div class="row between"><span>Payment</span><strong>${r.payment_label}</strong></div>
+  ${r.walk_in ? '' : html`<div class="row between"><span>Bags</span><strong>${r.bags}</strong></div>`}
+  ${active && r.pickup_code
+    ? html`<div class="center ticket-code">PICKUP CODE<strong>${r.pickup_code}</strong></div>`
+    : active && !r.walk_in
+      ? html`<div>Pickup code: after payment</div>`
+      : ''}
+  ${staffNote ? html`<p><strong>STAFF NOTE: ${staffNote}</strong></p>` : ''}
+  ${r.note ? html`<p>Note: ${r.note}</p>` : ''}
+  <p class="center">Thank you! 🐈‍⬛</p>
+</div>`;
+}
+
 adminRoutes.get('/admin/orders/:id/receipt', async (c) => {
   const order = await getOrderById(c.env.DB, Number(c.req.param('id')));
   if (!order) return c.notFound();
-  const [items, run, slot] = await Promise.all([
-    getOrderItems(c.env.DB, order.id),
-    getRun(c.env.DB, order.run_id),
-    c.env.DB.prepare('SELECT label, kind FROM run_slots WHERE id = ?').bind(order.slot_id).first<{ label: string; kind: string }>(),
-  ]);
-  const narrow = c.req.query('w') === '58';
+  const receipt = await receiptFor(c.env, new URL(c.req.url).origin, order);
   return c.html(
     page({
       title: `Receipt ${order.order_no}`,
       noindex: true,
-      bodyClass: `print receipt${narrow ? ' w58' : ''}`,
+      bodyClass: `print receipt${c.req.query('w') === '58' ? ' w58' : ''}`,
       scripts: ['/print.js'],
-      body: html`<div class="ticket">
-  <div class="center"><img class="ticket-logo" src="/brand/receipt-logo.png" alt=""><br><strong class="big">WRAPPED</strong><br>@${c.env.INSTAGRAM_HANDLE ?? 'shawarma.bn'}</div>
-  <hr>
-  <div class="big">${order.order_no}</div>
-  <div>${slot?.kind === 'WALK_IN' ? html`Counter sale · ${formatDateTime(order.created_at)}` : html`${formatEventDate(run?.event_date ?? '')} · ${slot?.label ?? ''}`}</div>
-  <div>${order.customer_name}${order.customer_phone ? ` · ${displayPhone(order.customer_phone)}` : ''}</div>
-  ${order.collector_type !== 'SELF' ? html`<div>Collector: ${order.collector_name ?? ''} (${order.collector_type})</div>` : ''}
-  <hr>
-  ${itemsHtml(items)}
-  <hr>
-  <div class="row between"><span>Total</span><strong>${formatBnd(order.total_cents)}</strong></div>
-  ${order.payment_status === 'PAID' && order.cash_tendered_cents != null
-    ? html`<div class="row between"><span>Cash</span><span>${formatBnd(order.cash_tendered_cents)}</span></div>
-  <div class="row between"><span>Change</span><strong>${formatBnd(order.cash_tendered_cents - order.total_cents)}</strong></div>`
-    : ''}
-  <div class="row between"><span>Payment</span><strong>${payTag(order)}</strong></div>
-  ${slot?.kind === 'WALK_IN' ? '' : html`<div class="row between"><span>Bags</span><strong>${order.bag_count}</strong></div>`}
-  ${order.customer_note ? html`<p>Note: ${order.customer_note}</p>` : ''}
-  <p class="center">Thank you! 🐈‍⬛</p>
-</div>
+      body: html`${ticketHtml(receipt)}
 <button class="btn noprint" id="print-btn">Print</button>`,
+    }),
+  );
+});
+
+// ---------- Print many receipts ----------
+/** Every preorder of a run that isn't cancelled (no counter sales), in pickup order. Read-only. */
+async function runReceipts(env: Env, origin: string, run: Run) {
+  const [{ orders, items }, slots] = await Promise.all([runOrdersAndItems(env.DB, run.id), getSlots(env.DB, run.id)]);
+  const slotOf = new Map(slots.map((s, i) => [s.id, { label: s.label, kind: s.kind, pos: i }]));
+  const byOrder = new Map<number, OrderItem[]>();
+  for (const i of items) byOrder.set(i.order_id, [...(byOrder.get(i.order_id) ?? []), i]);
+  return orders
+    .filter((o) => o.order_status !== 'CANCELLED' && slotOf.get(o.slot_id)?.kind !== 'WALK_IN')
+    .sort((a, b) => (slotOf.get(a.slot_id)?.pos ?? 0) - (slotOf.get(b.slot_id)?.pos ?? 0) || a.id - b.id)
+    .map((o) => ({
+      slot_id: o.slot_id,
+      slot_label: slotOf.get(o.slot_id)?.label ?? '',
+      admin_note: o.admin_note ?? '',
+      receipt: buildReceiptModel({
+        order: o,
+        items: byOrder.get(o.id) ?? [],
+        walkIn: false,
+        slotLabel: slotOf.get(o.slot_id)?.label ?? '',
+        eventDateLabel: formatEventDate(run.event_date),
+        url: `${origin}/o/${o.public_token}`,
+        instagram: env.INSTAGRAM_HANDLE ?? 'shawarma.bn',
+        pickupReleased: pickupReleased(o),
+        money: formatBnd,
+        createdLabel: formatDateTime(o.created_at),
+      }),
+    }));
+}
+
+adminRoutes.get('/api/admin/runs/:id/receipts.json', async (c) => {
+  const run = await getRun(c.env.DB, Number(c.req.param('id')));
+  if (!run) return c.json({ error: 'NOT_FOUND', message: 'Run not found.' }, 404);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ run: runView(run), receipts: await runReceipts(c.env, new URL(c.req.url).origin, run) });
+});
+
+adminRoutes.get('/admin/print', async (c) => {
+  const run = await getRun(c.env.DB, Number(c.req.query('run')) || 0);
+  if (!run) return c.redirect('/admin', 302);
+  return c.html(
+    page({
+      title: `Print receipts — ${run.name}`,
+      noindex: true,
+      bodyClass: 'admin',
+      body: html`<div id="print-root"><p class="muted center">Loading…</p></div>
+${jsonData('print-config', { run_id: run.id })}`,
+      modules: ['/print-orders.js'],
+      manifest: true,
+    }),
+  );
+});
+
+/** Print-dialog version: ?ids=1,2,3 (all when left out), ?w=58, ?notes=1 to include the owner's private notes. */
+adminRoutes.get('/admin/runs/:id/receipts', async (c) => {
+  const run = await getRun(c.env.DB, Number(c.req.param('id')));
+  if (!run) return c.notFound();
+  const idsRaw = c.req.query('ids');
+  const ids = idsRaw === undefined ? null : new Set(idsRaw.split(',').map(Number));
+  const list = (await runReceipts(c.env, new URL(c.req.url).origin, run)).filter((x) => !ids || ids.has(x.receipt.order_id));
+  const notes = c.req.query('notes') === '1';
+  return c.html(
+    page({
+      title: `Receipts — ${run.name}`,
+      noindex: true,
+      bodyClass: `print receipt${c.req.query('w') === '58' ? ' w58' : ''}`,
+      scripts: ['/print.js'],
+      body: html`<div class="noprint label-bar"><a href="/admin/print?run=${run.id}">← Back</a> <strong>${list.length} receipts</strong> <button class="btn" id="print-btn">Print</button></div>
+${list.map((x) => ticketHtml(x.receipt, notes ? x.admin_note : ''))}`,
     }),
   );
 });
