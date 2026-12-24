@@ -5,3 +5,7 @@ dist/
 *.log
 .wrangler-test/
 test-results/
+
+# Database backups hold customer details
+*backup*.sql
+wrapped-backup-*.json
