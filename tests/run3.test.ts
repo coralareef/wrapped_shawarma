@@ -48,6 +48,10 @@ const chicken = (runId: number, n: number | null) => db.prepare('UPDATE runs SET
 const settled = <T>(r: PromiseSettledResult<T>[]) => r.filter((x) => x.status === 'fulfilled').length;
 
 describe('Run 2 numbers', () => {
+  // In Run 2 Sauce Banjir was free, also on Party Sets.
+  const banjir = (cents: number) => db.prepare("UPDATE modifiers SET price_delta_cents = ? WHERE code = 'SAUCE_BANJIR'").bind(cents).run();
+  beforeAll(async () => void (await banjir(0)));
+  afterAll(async () => void (await banjir(100)));
   it('139 Classic, 52 Meaty, 9 bowls, 230 stickers, 213 portions, 17,040 g, 53 Banjir; a free Classic adds one of each', async () => {
     const { runId, slotIds } = await createRun(db, { capacity: 400, slots: [400] });
     const [s] = slotIds;
@@ -205,6 +209,10 @@ describe('finding the right order', () => {
   it('marks people with the same first name, ignoring titles', () => {
     const o = (id: number, customer_name: string, collector_name: string | null = null) => ({ id, customer_name, collector_name, collector_type: collector_name ? ('FRIEND' as const) : ('SELF' as const), order_status: 'PLACED' as const });
     expect([...clashingNames([o(1, 'Hjh Aina'), o(2, 'Aina Rahman'), o(3, 'Hj Osman'), o(4, 'Siti', 'aina b'), o(5, 'Hj Bakar')])].sort()).toEqual([1, 2, 4]);
+    // One person with two orders is not a mix-up; a second Zul on another phone is.
+    const zul = [6, 7].map((id) => ({ ...o(id, 'Zul'), customer_phone: '+6738120012' }));
+    expect(clashingNames(zul).size).toBe(0);
+    expect(clashingNames([...zul, { ...o(8, 'Zul'), customer_phone: '+6738120013' }]).size).toBe(3);
   });
 });
 
@@ -251,23 +259,46 @@ describe('regulars and free items', () => {
   it('counts by phone, off by default, and a reward can’t be used twice', async () => {
     const { runId, slotIds } = await createRun(db);
     const p = phone();
-    const day = await place(runId, slotIds[0], [classic(3), set('MIXED')], { customer_phone: p }, { source: 'ADMIN', markPaid: true });
-    const off = { enabled: false, every: 3 };
-    const on = { enabled: true, every: 3 };
-    expect((await customerByPhone(db, p, on))!.stamps).toBe(0); // counts once collected
-    await applyAdminAction(db, day.id, 'mark_collected');
-    expect(await customerByPhone(db, p, on)).toMatchObject({ stamps: 3, rewards: 1, visits: 1 }); // the Party Set doesn't count
-    expect((await customerByPhone(db, p, off))!.rewards).toBe(0);
+    const off = { enabled: false, runs: 2, head_start: 2 };
+    const on = { enabled: true, runs: 2, head_start: 2 };
+    const visit = async (items: Line[]) => {
+      const r = await createRun(db);
+      const o = await place(r.runId, r.slotIds[0], items, { customer_phone: p }, { source: 'ADMIN', markPaid: true });
+      return { ...r, id: o.id };
+    };
+    const one = await visit([classic(3), set('MIXED')]);
+    expect(await customerByPhone(db, p, on)).toMatchObject({ stamps: 0, card: { filled: 2, size: 4 }, to_next: 2 }); // counts once collected
+    await applyAdminAction(db, one.id, 'mark_collected');
+    const again = await place(one.runId, one.slotIds[0], [classic(1)], { customer_phone: p }, { source: 'ADMIN', markPaid: true });
+    await applyAdminAction(db, again.id, 'mark_collected');
+    expect(await customerByPhone(db, p, on)).toMatchObject({ stamps: 1, wraps: 14, rewards: 0, card: { filled: 3, size: 4 }, to_next: 1 }); // one per run
+    await applyAdminAction(db, (await visit([{ item_code: 'DRINK_7UP', quantity: 1 }])).id, 'mark_collected');
+    expect((await customerByPhone(db, p, on))!.stamps).toBe(1); // a drink alone doesn't count
+    await applyAdminAction(db, (await visit([classic(1)])).id, 'mark_collected');
+    expect(await customerByPhone(db, p, on)).toMatchObject({ stamps: 2, rewards: 1, card: { filled: 4, size: 4 }, to_next: 0 });
+    expect(await customerByPhone(db, p, off)).toMatchObject({ rewards: 0, card: null });
     const [x, y] = [await place(runId, slotIds[0], [classic(1)], { customer_phone: p }), await place(runId, slotIds[1], [classic(1)], { customer_phone: p })];
     await expect(addGift(db, x.id, 'CLASSIC_SHAWARMA', 'LOYALTY')).rejects.toMatchObject({ code: 'LOYALTY_OFF' });
     await saveSettings(db, { loyalty: on });
     const r = await Promise.allSettled([addGift(db, x.id, 'CLASSIC_SHAWARMA', 'LOYALTY'), addGift(db, y.id, 'CLASSIC_SHAWARMA', 'LOYALTY')]);
     expect(settled(r)).toBe(1);
-    expect((await customerByPhone(db, p, on))!.rewards).toBe(0);
+    expect(await customerByPhone(db, p, on)).toMatchObject({ rewards: 0, card: { filled: 2, size: 4 } }); // a new card starts
     const used = r[0].status === 'fulfilled' ? x : y;
     await applyAdminAction(db, used.id, 'cancel'); // cancelled order gives the reward back
     expect((await customerByPhone(db, p, on))!.rewards).toBe(1);
     await saveSettings(db, { loyalty: off });
+  });
+
+  it('Banjir costs B$1 a wrap, stays off Party Sets, and every message lists the food without the order number', async () => {
+    const { runId, slotIds } = await createRun(db);
+    const o = await place(runId, slotIds[0], [classic(2, ['SAUCE_BANJIR'])], { customer_name: 'Aina' });
+    expect(o.total_cents).toBe(1200);
+    await expect(place(runId, slotIds[0], [set('MIXED', 1, ['SAUCE_BANJIR'])])).rejects.toMatchObject({ code: 'PARTY_SET_PAID_MODIFIER' });
+    await applyAdminAction(db, o.id, 'mark_paid');
+    const text: string = (await call('GET', `/api/admin/orders/${o.id}`)).json.whatsapp.text;
+    expect(text.split('\n')[0]).toBe(`*Pickup code ${o.pickup_code}* · Aina`);
+    expect(text).toContain('2× Classic Shawarma (Sauce Banjir)');
+    expect(text).not.toContain('WR-');
   });
 
   it('a customer can’t order free food through the shop', async () => {
@@ -287,7 +318,11 @@ describe('customer ordering', () => {
     expect(a.json.url).toBe(b.json.url);
     expect((await getRun(db, runId))!.booked_wraps).toBe(1);
     const page = (await call('GET', a.json.url, undefined, {})).text;
-    expect(page).toContain('You don’t need to send us anything');
+    expect(page).toContain('Order saved');
+    expect(page).toContain('we already have your order');
+    const wa = decodeURIComponent(page.match(/id="wa-send" href="([^"]+)"/)![1]);
+    expect(wa).toContain('1× Classic Shawarma');
+    expect(wa).not.toContain('WR-');
     expect(page.indexOf('pickup-code')).toBeLessThan(page.indexOf('Placed')); // code first
     expect(page).not.toContain(a.json.order_no); // only one number for the customer to remember
   });

@@ -2,8 +2,10 @@ import { DomainError } from '../domain/types';
 
 export interface LoyaltySettings {
   enabled: boolean;
-  /** A free Classic for every N paid, collected wraps/bowls. */
-  every: number;
+  /** Runs a customer must buy at for one free Classic. */
+  runs: number;
+  /** Circles already crossed off on every new card. For show only: they never make the free wrap come sooner. */
+  head_start: number;
 }
 
 export interface Settings {
@@ -52,7 +54,7 @@ Pickup checklist (2 copies)
 Kitchen sheet
 Bag labels + stickers`;
 
-const DEFAULTS: Settings = { loyalty: { enabled: false, every: 10 }, directions: '', prep_list: DEFAULT_PREP_LIST };
+const DEFAULTS: Settings = { loyalty: { enabled: false, runs: 3, head_start: 2 }, directions: '', prep_list: DEFAULT_PREP_LIST };
 
 export async function loadSettings(db: D1Database): Promise<Settings> {
   const rows = await db.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>();

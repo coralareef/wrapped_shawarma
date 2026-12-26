@@ -129,7 +129,7 @@ ${jsonData('shop-data', {
     allow_modifiers: !!m.allow_modifiers,
     available: true,
   })),
-  modifiers: modifiers.map((m) => ({ code: m.code, label: m.label, price_delta_cents: m.price_delta_cents, group: m.exclusive_group })),
+  modifiers: modifiers.map((m) => ({ code: m.code, label: m.label, price_delta_cents: m.price_delta_cents, group: m.exclusive_group, hint: m.hint ?? null })),
   config: publicConfig(c.env),
   submit_url: '/api/admin/orders',
 })}`,
@@ -447,6 +447,7 @@ export async function orderDetail(env: Env, origin: string, id: number) {
     pickupLocation: env.PICKUP_LOCATION_TEXT,
     mapsUrl: env.PICKUP_MAPS_URL,
     instagram: env.INSTAGRAM_HANDLE,
+    regular: customer,
   });
   return {
     order: { ...order, public_token: undefined, slot_label: slot?.label ?? '', phone_display: order.customer_phone ? displayPhone(order.customer_phone) : '' },
@@ -744,12 +745,13 @@ adminRoutes.patch('/api/admin/menu/modifiers/:code', async (c) => {
   try {
     const b = await parseJson(
       c,
-      z.object({ is_available: z.boolean().optional(), price_delta_cents: z.number().int().min(0).max(100000).optional() }),
+      z.object({ is_available: z.boolean().optional(), price_delta_cents: z.number().int().min(0).max(100000).optional(), hint: z.string().trim().max(80).nullable().optional() }),
     );
     const sets: string[] = [];
     const vals: unknown[] = [];
     if (b.is_available !== undefined) (sets.push('is_available = ?'), vals.push(b.is_available ? 1 : 0));
     if (b.price_delta_cents !== undefined) (sets.push('price_delta_cents = ?'), vals.push(b.price_delta_cents));
+    if (b.hint !== undefined) (sets.push('hint = ?'), vals.push(b.hint || null));
     if (!sets.length) throw new DomainError('NOTHING', 'Nothing to update.');
     const res = await c.env.DB.prepare(`UPDATE modifiers SET ${sets.join(', ')} WHERE code = ?`).bind(...vals, c.req.param('code')).run();
     if (res.meta.changes !== 1) throw new DomainError('NOT_FOUND', 'Option not found.', 404);

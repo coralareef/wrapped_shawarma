@@ -42,7 +42,8 @@ Pick a code, put each thing in the bag, tick it. **Bag closed: READY** only work
 
 ![Pickup screen](run3-pickup.png)
 
-1. "Your code, please?" A name is fine unless it says **Same name: ask for code**.
+1. "Your code, please?" A name is fine unless it says **Two people, same name: ask for code**. Then
+   match the code to the bag. Never combine those two: they are different people.
 2. Then one button:
 
 | They… | Tap |
@@ -97,13 +98,20 @@ Cancel the practice orders afterwards, so they don't count for anyone.
 
 The **Regulars** tab lists customers by phone number, from all past orders. The Till shows it when you type a number.
 
-Loyalty is **off**. To start: Settings → tick it → choose how many paid wraps earn a free one. Past runs count. The free
-wrap is given by you on the order, and it uses stock. A cancelled order gives the reward back.
+Loyalty is **off**. To start: Settings → tick it. Each run they buy at and collect crosses off one circle on their card,
+however much they buy. The card has 5 circles and the first 2 are already crossed off, so 3 runs earn a free Classic. Both
+numbers can be changed. Past runs count. Customers see the card on their order page once they have paid. You give the free
+Classic from the order, and it uses stock. A cancelled order gives the reward back.
+
+## "Can I add something?"
+
+**+ Order** with the same phone number and pickup time, then open one of the two and tap **Combine into this order**.
 
 ## For whoever updates the live site
 
 - Do it when preorders are **closed**. First: `npx wrangler d1 export wrapped-orders --remote --output=backup.sql`.
-- `npm run deploy` applies migration `0005_run3_operations.sql`, then the new version. It only adds columns and tables.
+- `npm run deploy` applies migrations `0005` and `0006`, then the new version. They add columns and tables, and set
+  Sauce Banjir to B$1 for new orders.
   Old orders, prices and the CSV stay as they are.
 - Runs that already exist have no chicken limit until you set one. The dashboard reminds you.
 - To go back: `npx wrangler rollback`. **Leave the database alone**; the old version works with the extra columns.

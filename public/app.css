@@ -492,3 +492,14 @@ tr.blank td { height: 13mm; }
 .entrance { display: block; width: 100%; max-height: 360px; object-fit: cover; border-radius: 12px; margin: .7rem 0; }
 .ocard .code { font-size: 1.25rem; font-weight: 800; letter-spacing: .05em; font-variant-numeric: tabular-nums; }
 .line-note { width: 100%; padding: .4rem .5rem; border: 1px solid #d9cfc1; border-radius: 8px; background: #fff; }
+
+/* Options explained, and the Wrapped card */
+.k-opt.banjir { background: #1268b3; color: #fff; }
+.k-opt.leave-out { background: #000; color: #fff; outline: 3px solid #ffd23f; }
+.k-hint { font-size: clamp(1rem, 1.7vw, 1.3rem); margin-top: .5rem; }
+.cl-key { text-align: left; font-weight: 500; font-size: 9.5pt; }
+.hint-in { width: min(24rem, 60vw); }
+.stamps { display: flex; flex-wrap: wrap; gap: .5rem; margin: .2rem 0 .8rem; }
+.stamp { width: 52px; height: 52px; border-radius: 50%; border: 2px dashed var(--red); display: grid; place-items: center; font-weight: 800; color: var(--red); font-size: .8rem; background: #fff; }
+.stamp.on { border-style: solid; background: #fde3c0; }
+.stamp img { width: 40px; height: 40px; object-fit: contain; }

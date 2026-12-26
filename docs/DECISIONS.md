@@ -26,6 +26,17 @@ Dated record of choices that change behaviour. Newest first within each date.
     a paid extra and block it on Party Sets), sauce dose and raw-chicken conversion (nothing measured yet), automatic
     expiry (owner's decision of 2026-12-07 stands), changing a customer's private link, public queue TV, arrival scanner.
 
+## 2026-12-26 — after the owner saw the Run 3 plan (replaces parts of 30, 37 and 39)
+
+40. **"Order saved", then send it on WhatsApp.** One button with the message already written. The order is still final at
+    "Place order": an unsent message loses nothing, and the page says so.
+41. **Our message = code, time, what they ordered**, plus money and map. Never the order number.
+42. **Loyalty is a visit card**, still off until switched on. One circle per run they buy at, not per wrap, because the goal
+    is coming back. 5 circles, first 2 already crossed off, so 3 real runs = a free Classic.
+43. **Sauce Banjir +B$1** (0006). Old orders keep their price. Party Sets can't take it, like every paid extra (9).
+44. **Options have a one-line meaning** (`modifiers.hint`), shown to customers and on the kitchen screen and sheet.
+45. **"Same name" means two different people.** Two orders on one phone number say "Also has …: give together" instead.
+
 ## 2026-12-07 — owner answers, tablet till, receipt printing, new brand
 
 **Owner answers:** WhatsApp **7500246 is correct**. Party Sets: **block paid extras** (kept). Unpaid transfer orders

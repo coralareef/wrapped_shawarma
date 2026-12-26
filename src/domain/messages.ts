@@ -11,18 +11,35 @@ export interface MessageContext {
   pickupLocation?: string;
   mapsUrl?: string;
   instagram?: string;
+  /** Loyalty progress; null or no card when loyalty is off. */
+  regular?: { rewards: number; to_next: number | null; card: { filled: number; size: number } | null } | null;
 }
 
 export function waLink(phoneDigits: string, text: string): string {
   return `https://wa.me/${phoneDigits.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
 }
 
-/** What the customer sends to the business. Short: the order is already saved, the link has everything. */
+const MAX_ITEM_LINES = 8;
+/** What they ordered, one line each: "2× Classic Shawarma (Extra Spicy)". */
+export function itemLines(items: OrderItem[]): string[] {
+  const all = items.map((i) => `${i.quantity}× ${i.item_name}${i.modifiers_label ? ` (${i.modifiers_label})` : ''}${i.gift_reason ? ' FREE 🎁' : ''}`);
+  return all.length > MAX_ITEM_LINES ? [...all.slice(0, MAX_ITEM_LINES - 1), `+ ${all.length - MAX_ITEM_LINES + 1} more`] : all;
+}
+
+/** "2 more runs for a free Classic" / "Your free Classic is waiting". */
+export function cardLine(r: MessageContext['regular']): string {
+  if (!r?.card) return '';
+  return r.rewards ? 'Card full: your next Classic is free! 🎁' : `Card: ${r.card.filled} of ${r.card.size} crossed off. ${r.to_next} more run${r.to_next === 1 ? '' : 's'} for a free Classic!`;
+}
+
+/** What the customer sends to the business. The order is already saved, so nothing is lost if they never send it. */
 export function customerToBusinessText(ctx: MessageContext & { pickupCode?: string | null }): string {
   const o = ctx.order;
   return [
     `Hi Wrapped! This is ${o.customer_name}${ctx.pickupCode ? `, pickup code ${ctx.pickupCode}` : ''}.`,
-    `${ctx.eventDateLabel}, ${ctx.slotLabel} · ${formatBnd(o.total_cents)}`,
+    `Pickup ${ctx.eventDateLabel}, ${ctx.slotLabel}`,
+    ...itemLines(ctx.items),
+    moneyLine(o),
     ctx.orderUrl,
   ].join('\n');
 }
@@ -56,7 +73,7 @@ export function ownerToCustomerText(ctx: MessageContext): { label: string; text:
   if (o.order_status === 'COLLECTED') {
     return {
       label: 'Send thank-you',
-      text: `Thanks for coming, ${name}! Enjoy 🌯🐈‍⬛${ctx.instagram ? ` If you liked it, post it and tag us @${ctx.instagram}` : ''}`,
+      text: [`Thanks for coming, ${name}! Enjoy 🌯🐈‍⬛${ctx.instagram ? ` If you liked it, post it and tag us @${ctx.instagram}` : ''}`, o.payment_status === 'PAID' ? cardLine(ctx.regular) : ''].filter(Boolean).join('\n'),
     };
   }
   if (o.payment_status === 'PAID' || o.payment_method === 'CASH') {
@@ -66,9 +83,10 @@ export function ownerToCustomerText(ctx: MessageContext): { label: string; text:
       text: [
         `*Pickup code ${o.pickup_code}* · ${o.customer_name}`,
         ready ? 'Your order is READY 🌯' : pickup,
+        ...itemLines(ctx.items),
         moneyLine(o),
         ctx.mapsUrl ? `📍 ${ctx.mapsUrl}` : ctx.pickupLocation ? `📍 ${ctx.pickupLocation}` : '',
-        `Your order: ${ctx.orderUrl}`,
+        `Directions + order: ${ctx.orderUrl}`,
       ]
         .filter(Boolean)
         .join('\n'),

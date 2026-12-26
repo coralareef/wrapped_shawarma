@@ -281,10 +281,23 @@
               'div',
               { class: 'group' },
               h('span', { class: 'label' }, isParty ? 'Options (applies to all 10 wraps)' : 'Make it yours'),
+              // Options that need explaining (extra garlic or banjir?) get a line of their own.
               h(
                 'div',
-                { class: 'chips' },
-                mods.map((m) =>
+                { class: 'options' },
+                mods.filter((m) => m.hint).map((m) =>
+                  h(
+                    'label',
+                    { class: `option${st.modifiers.includes(m.code) ? ' on' : ''}` },
+                    h('span', {}, h('strong', {}, m.label), m.price_delta_cents ? ` +${money(m.price_delta_cents)}` : '', h('div', { class: 'sub' }, m.hint)),
+                    h('input', { type: 'checkbox', checked: st.modifiers.includes(m.code), onchange: () => toggle(m) }),
+                  ),
+                ),
+              ),
+              h(
+                'div',
+                { class: 'chips', style: 'margin-top:.6rem' },
+                mods.filter((m) => !m.hint).map((m) =>
                   h(
                     'button',
                     { type: 'button', class: `chip${st.modifiers.includes(m.code) ? ' on' : ''}`, 'aria-pressed': st.modifiers.includes(m.code) ? 'true' : 'false', onclick: () => toggle(m) },
@@ -489,7 +502,7 @@
         h('input', { class: 'hp', type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off', 'aria-hidden': 'true' }),
         f.error ? h('p', { class: 'error', role: 'alert' }, f.error) : null,
         h('button', { class: 'btn primary big block', type: 'button', disabled: f.busy, onclick: submit }, f.busy ? 'Placing order…' : `Place order · ${money(t.cents)}`),
-        !isAdmin ? h('p', { class: 'muted small center' }, 'Your order is saved as soon as you tap this. No need to message us.') : null,
+        !isAdmin ? h('p', { class: 'muted small center' }, 'Your order is saved as soon as you tap this.') : null,
       ];
     });
 
@@ -552,7 +565,9 @@
       }
     }
     s.checkout = true;
-    refreshSlots().then(() => openSheet && openSheet.rebuild());
+    // Slow signal: the answer can arrive while they type their name. Redrawing then would close the keyboard,
+    // so leave it; the next tap (they still have to pick a time) redraws with the fresh numbers.
+    refreshSlots().then(() => openSheet === s && !document.activeElement?.closest('.sheet input[type=text], .sheet input[type=tel], .sheet textarea') && s.rebuild());
   }
 
   render();

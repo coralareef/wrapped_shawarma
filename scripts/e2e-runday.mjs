@@ -42,9 +42,9 @@ const M = (quantity, modifiers = []) => ({ item_code: 'MEATY_SHAWARMA', quantity
 await place(0, 'Aina Sample', 'CASH', [C(2), M(1, ['EXTRA_SPICY']), { item_code: 'DRINK_7UP', quantity: 1 }]);
 await place(0, 'Aina Example', 'BANK_TRANSFER', [C(3, ['NO_SPICY'])], { mark_paid: true });
 await place(0, 'Noted Customer', 'CASH', [C(5, [], '1 no pickles')]);
-await place(0, 'Hj Party', 'BANK_TRANSFER', [{ item_code: 'PARTY_SHAWARMA', quantity: 1, party_config: 'MIXED', modifiers: ['SAUCE_BANJIR'] }, { item_code: 'GARLIC_SAUCE_TUB', quantity: 2 }], { bag_count: 2, collector_type: 'DRIVER', collector_name: 'Driver Dan', collector_phone: '8120099' });
+await place(0, 'Hj Party', 'BANK_TRANSFER', [{ item_code: 'PARTY_SHAWARMA', quantity: 1, party_config: 'MIXED', modifiers: ['LESS_SPICY'] }, { item_code: 'GARLIC_SAUCE_TUB', quantity: 2 }], { bag_count: 2, collector_type: 'DRIVER', collector_name: 'Driver Dan', collector_phone: '8120099' });
 await place(1, 'Twice Buyer', 'CASH', [M(2, ['EXTRA_MEAT'])], { customer_phone: '8121111' });
-await place(1, 'Twice Buyer', 'CASH', [{ item_code: 'SHAWARMA_OVER_RICE', quantity: 1, modifiers: ['LESS_SPICY'] }], { customer_phone: '8121111' });
+await place(1, 'Twice Buyer', 'CASH', [{ item_code: 'SHAWARMA_OVER_RICE', quantity: 1, modifiers: ['SAUCE_BANJIR'] }], { customer_phone: '8121111' });
 
 const browser = await chromium.launch();
 try {
@@ -126,7 +126,7 @@ try {
   assert(!(await wide(door)), 'pickup list fits a phone');
   await shot(door, 'c1-pickup');
   await door.fill('.search', 'aina');
-  assert((await door.locator('.sv-pick').count()) === 2 && (await door.locator('text=Same name: ask for code').count()) === 2, 'both Ainas ask for the code');
+  assert((await door.locator('.sv-pick').count()) === 2 && (await door.locator('text=same name: ask for code').count()) === 2, 'both Ainas ask for the code');
   await door.locator('.sv-pick', { hasText: 'Aina Sample' }).getByRole('button', { name: 'Paid cash + collected' }).dblclick();
   await door.waitForSelector('.toast:has-text("collected")');
   let o = (await service()).orders.find((x) => x.name === 'Aina Sample');

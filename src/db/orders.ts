@@ -138,7 +138,7 @@ export async function createOrder(
   const loyalty = freeWraps > 0 ? (await loadSettings(db)).loyalty : null;
   if (loyalty && !loyalty.enabled) throw new DomainError('LOYALTY_OFF', 'Loyalty rewards are switched off.', 409);
   // Checked again inside the transaction, so two devices can't both give away the last reward.
-  const rewardOk = loyalty ? `${rewardsLeftSql('?6', loyalty.every)} >= ?7` : '?6 = ?6 AND ?7 = ?7';
+  const rewardOk = loyalty ? `${rewardsLeftSql('?6', loyalty.runs)} >= ?7` : '?6 = ?6 AND ?7 = ?7';
 
   if (!isAdmin) {
     const open = await db
@@ -650,7 +650,7 @@ export async function addGift(
   if (reason === 'LOYALTY' && !loyalty.enabled) throw new DomainError('LOYALTY_OFF', 'Loyalty rewards are switched off.', 409);
   const t = now.toISOString();
   const ok = `EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND order_status = 'PLACED' AND capacity_released = 0)${
-    reason === 'LOYALTY' ? ` AND ${rewardsLeftSql('(SELECT customer_phone FROM orders WHERE id = ?1)', loyalty.every)} >= 1` : ''
+    reason === 'LOYALTY' ? ` AND ${rewardsLeftSql('(SELECT customer_phone FROM orders WHERE id = ?1)', loyalty.runs)} >= 1` : ''
   }`;
   try {
     await db.batch([
@@ -681,7 +681,7 @@ export async function addGift(
     const fresh = await getOrderById(db, orderId);
     if (fresh?.order_status !== 'PLACED') throw new DomainError('BAD_TRANSITION', 'Free items can only be added before the order is ready.', 409);
     if (reason === 'LOYALTY') {
-      const left = await db.prepare(`SELECT ${rewardsLeftSql('?1', loyalty.every)} AS n`).bind(fresh.customer_phone).first<{ n: number }>();
+      const left = await db.prepare(`SELECT ${rewardsLeftSql('?1', loyalty.runs)} AS n`).bind(fresh.customer_phone).first<{ n: number }>();
       if ((left?.n ?? 0) < 1) throw new DomainError('NO_REWARD', 'This customer has no free wrap to claim.', 409);
     }
     throw new DomainError('CAPACITY', 'No room left for another wrap in this run or pickup time.', 409);

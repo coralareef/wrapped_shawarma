@@ -122,9 +122,14 @@ function undo() {
   });
 }
 
+/** One look per kind of change: green/orange/red = heat, blue = banjir, black = leave something out, yellow = add. */
+function optClass(o) {
+  if (/spicy/i.test(o)) return /^no /i.test(o) ? ' heat-no' : /^less /i.test(o) ? ' heat-less' : ' heat-extra';
+  return /banjir/i.test(o) ? ' banjir' : /^no /i.test(o) ? ' leave-out' : '';
+}
 function words(b) {
   return [
-    ...b.options.map((o) => h('span', { class: `k-opt${/spicy/i.test(o) ? (/^no /i.test(o) ? ' heat-no' : /^less /i.test(o) ? ' heat-less' : ' heat-extra') : ''}` }, o)),
+    ...b.options.map((o) => h('span', { class: `k-opt${optClass(o)}` }, o)),
     b.note && h('span', { class: 'k-opt note' }, `“${b.note}”`),
   ];
 }
@@ -152,6 +157,7 @@ function kitchen() {
           h('div', { class: 'k-slot' }, `Pickup ${slotLabel(b.slot_id)}`),
           h('div', { class: 'k-big' }, h('span', { class: 'k-qty' }, String(b.qty - b.made)), h('span', { class: 'k-kind' }, VARIANT[b.variant])),
           h('div', { class: 'k-opts' }, b.custom ? words(b) : h('span', { class: 'k-plain' }, 'Normal, nothing special')),
+          b.options.some((o) => st.data.hints[o]) && h('div', { class: 'k-hint' }, b.options.filter((o) => st.data.hints[o]).map((o) => h('div', {}, h('b', {}, o), ` = ${st.data.hints[o]}`))),
           h('div', { class: 'k-codes' }, b.orders.filter((o) => o.made < o.qty).map((o) => `${o.code} ×${o.qty - o.made}`).join('   ')),
           b.made > 0 && h('div', { class: 'k-part' }, `${b.made} of ${b.qty} made`),
           h(
@@ -212,7 +218,7 @@ function bySlot(list, draw) {
     .map(({ s, list: l }) => h('section', {}, h('h2', { class: 'sv-slot' }, s.label, ' ', h('small', {}, `${l.length} order${l.length === 1 ? '' : 's'}`)), l.map(draw)));
 }
 const flags = (o) => [
-  o.clash && h('span', { class: 'pill warn' }, 'Same name: ask for code'),
+  o.clash && h('span', { class: 'pill warn' }, 'Two people, same name: ask for code'),
   o.also.length > 0 && h('span', { class: 'pill info' }, `Also has ${o.also.join(', ')}: give together`),
 ];
 

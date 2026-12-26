@@ -45,6 +45,8 @@ async function serviceData(db: D1Database, run: Run) {
   const name = (o: Order) => o.customer_name.toLowerCase();
   return {
     slots: slots.map((s) => ({ id: s.id, label: s.label })),
+    /** What each option means, by its label. */
+    hints: Object.fromEntries(modifiers.filter((m) => m.hint).map((m) => [m.label, m.hint!])),
     batches,
     totals: planTotals(orders, items, menu),
     // Same order as the paper checklist: pickup time, then name.
@@ -206,7 +208,7 @@ serviceRoutes.patch('/api/admin/settings', async (c) => {
     const b = await parseJson(
       c,
       z.object({
-        loyalty: z.object({ enabled: z.boolean(), every: z.number().int().min(2, 'Loyalty needs at least 2 wraps.').max(100) }).optional(),
+        loyalty: z.object({ enabled: z.boolean(), runs: z.number().int().min(1).max(20), head_start: z.number().int().min(0).max(5) }).optional(),
         directions: z.string().trim().max(300).optional(),
         prep_list: z.string().trim().max(5000).optional(),
       }),
@@ -301,8 +303,8 @@ ${groups.map(
 ${g.orders.map(
   (o) => html`<tr class="${o.status === 'COLLECTED' ? 'gone' : ''}">
 <td class="cl-code">${o.code}</td>
-<td class="cl-name"><strong>${o.name}</strong>${o.collector ? html`<br>Collected by: ${o.collector}` : ''}${o.clash ? html`<br><b class="flag">SAME NAME: ask for code</b>` : ''}${
-    o.also.length ? html`<br><b class="flag">Also has ${o.also.join(', ')}</b>` : ''
+<td class="cl-name"><strong>${o.name}</strong>${o.collector ? html`<br>Collected by: ${o.collector}` : ''}${o.clash ? html`<br><b class="flag">TWO PEOPLE, SAME NAME: ask for code</b>` : ''}${
+    o.also.length ? html`<br><b class="flag">Also has ${o.also.join(', ')}: give together</b>` : ''
   }${withItems ? html`<div class="cl-items">${o.items.map((i) => html`<div>${itemLine(i)}</div>`)}</div>` : ''}</td>
 <td class="cl-n">${o.bags}</td>
 <td>${payCell(o)}</td>
@@ -331,7 +333,8 @@ const batchTitle = (b: Batch) => `${VARIANT_LABEL[b.variant]}${b.options.length 
 serviceRoutes.get('/admin/runs/:id/kitchen', async (c) => {
   const run = await getRun(c.env.DB, id(c));
   if (!run) return c.notFound();
-  const { slots, batches, totals, orders } = await serviceData(c.env.DB, run);
+  const { slots, batches, totals, orders, hints } = await serviceData(c.env.DB, run);
+  const used = Object.entries(hints).filter(([label]) => batches.some((b) => b.options.includes(label)));
   const groups = slots.map((s) => ({ ...s, batches: batches.filter((b) => b.slot_id === s.id), orders: orders.filter((o) => o.slot_id === s.id && o.status === 'PLACED') })).filter((g) => g.orders.length);
   return c.html(
     page({
@@ -344,6 +347,7 @@ serviceRoutes.get('/admin/runs/:id/kitchen', async (c) => {
 <thead>
 <tr class="cl-title"><th colspan="4"><div class="row between"><span>KITCHEN · ${run.name} · ${formatEventDate(run.event_date)}</span><small>Printed ${printedAt()}</small></div></th></tr>
 <tr><th colspan="4" class="cl-sum">Whole run: ${totals.mains} wraps + bowls · ${totals.chicken_portions} chicken portions · ${totals.banjir_mains} Sauce Banjir · ${totals.stickers} stickers</th></tr>
+${used.length ? html`<tr><th colspan="4" class="cl-key">${used.map(([label, hint]) => html`<div><b>${label}</b> = ${hint}</div>`)}</th></tr>` : ''}
 </thead>
 ${groups.map((g) => {
   const other = new Map<string, number>();

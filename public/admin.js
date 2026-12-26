@@ -478,8 +478,8 @@
         ? h(
             'p',
             { class: 'small', id: 'regular-line' },
-            `Collected on ${d.customer.visits} run${d.customer.visits === 1 ? '' : 's'} before · ${d.customer.stamps} wraps so far`,
-            d.customer.loyalty_on ? (d.customer.rewards ? h('strong', {}, ` · ${d.customer.rewards} free wrap${d.customer.rewards === 1 ? '' : 's'} to give`) : ` · ${d.customer.to_next} more for a free one`) : null,
+            `Collected on ${d.customer.visits} run${d.customer.visits === 1 ? '' : 's'} before · ${d.customer.wraps} wraps so far`,
+            d.customer.loyalty_on ? (d.customer.rewards ? h('strong', {}, ` · ${d.customer.rewards} free wrap${d.customer.rewards === 1 ? '' : 's'} to give`) : ` · card ${d.customer.card.filled} of ${d.customer.card.size}, ${d.customer.to_next} more run${d.customer.to_next === 1 ? '' : 's'} for a free one`) : null,
           )
         : null,
       active && d.same_person.length
@@ -856,7 +856,8 @@
   }
   function menuTab() {
     if (!st.menu) return h('p', { class: 'muted' }, 'Loading menu…');
-    const row = (kind, code, label, cents, avail, grams) => {
+    const row = (kind, code, label, cents, avail, grams, hint) => {
+      const hintIn = h('input', { type: 'text', maxlength: '80', class: 'hint-in', placeholder: 'What it means, in one line', value: hint || '' });
       const g = h('input', { type: 'number', min: '1', max: '2000', placeholder: 'not weighed', value: grams ? String(grams) : '' });
       const price = h('input', { type: 'number', min: '0', step: '0.5', value: (cents / 100).toFixed(2) });
       const patch = (body) =>
@@ -871,7 +872,7 @@
         h('td', {}, label),
         h('td', {}, 'B$ ', price, ' ', h('button', { class: 'btn sm', onclick: () => patch(kind === 'items' ? { price_cents: Math.round(Number(price.value) * 100) } : { price_delta_cents: Math.round(Number(price.value) * 100) }) }, 'Save')),
         h('td', {}, h('button', { class: `btn sm ${avail ? 'ok' : 'danger'}`, onclick: () => patch({ is_available: !avail }) }, avail ? 'Available' : 'Sold out')),
-        kind === 'items' ? h('td', {}, grams === undefined ? '' : [g, ' g ', h('button', { class: 'btn sm', onclick: () => patch({ cooked_grams: g.value === '' ? null : Number(g.value) }) }, 'Save')]) : null,
+        kind === 'items' ? h('td', {}, grams === undefined ? '' : [g, ' g ', h('button', { class: 'btn sm', onclick: () => patch({ cooked_grams: g.value === '' ? null : Number(g.value) }) }, 'Save')]) : h('td', {}, hintIn, ' ', h('button', { class: 'btn sm', onclick: () => patch({ hint: hintIn.value }) }, 'Save')),
       );
     };
     return h(
@@ -880,7 +881,7 @@
       h('p', { class: 'muted small' }, 'Price changes apply to new orders only. Mark an item “Sold out” to hide it from ordering.'),
       h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Price'), h('th', {}, ''), h('th', {}, 'Cooked chicken each'))), h('tbody', {}, st.menu.menu.map((m) => row('items', m.code, m.name, m.price_cents, m.is_available, m.wrap_units ? m.cooked_grams : undefined)))),
       h('h3', { style: 'margin-top:1rem' }, 'Options'),
-      h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Option'), h('th', {}, 'Extra price'), h('th', {}, ''))), h('tbody', {}, st.menu.modifiers.map((m) => row('modifiers', m.code, m.label, m.price_delta_cents, m.is_available)))),
+      h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Option'), h('th', {}, 'Extra price'), h('th', {}, ''), h('th', {}, 'What it means (customers and kitchen see this)'))), h('tbody', {}, st.menu.modifiers.map((m) => row('modifiers', m.code, m.label, m.price_delta_cents, m.is_available, undefined, m.hint)))),
     );
   }
 
@@ -898,13 +899,13 @@
       h(
         'p',
         { class: 'muted small' },
-        `Matched by WhatsApp number, most visits first. ${l.enabled ? `Loyalty is on: 1 free after every ${l.every} full-price wraps or bowls that were paid and collected.` : 'Loyalty is off. Switch it on in Settings when you have decided how many wraps earn a free one.'}`,
+        `Matched by WhatsApp number, most visits first. ${l.enabled ? `Loyalty is on: a free Classic after every ${l.runs} runs they buy at.` : 'Loyalty is off. Switch it on in Settings.'}`,
       ),
       h(
         'table',
         { class: 't' },
-        h('thead', {}, h('tr', {}, ['Name', 'WhatsApp', 'Runs', 'Wraps', 'Spent', ...(l.enabled ? ['Free to give'] : [])].map((x) => h('th', {}, x)))),
-        h('tbody', {}, customers.map((c) => h('tr', {}, h('td', {}, c.name), h('td', {}, c.phone_display), h('td', {}, c.visits), h('td', {}, c.stamps), h('td', {}, money(c.spent_cents)), l.enabled ? h('td', {}, c.rewards ? h('strong', {}, c.rewards) : `${c.to_next} more`) : null))),
+        h('thead', {}, h('tr', {}, ['Name', 'WhatsApp', 'Runs', 'Wraps', 'Spent', ...(l.enabled ? ['Card'] : [])].map((x) => h('th', {}, x)))),
+        h('tbody', {}, customers.map((c) => h('tr', {}, h('td', {}, c.name), h('td', {}, c.phone_display), h('td', {}, c.visits), h('td', {}, c.wraps), h('td', {}, money(c.spent_cents)), l.enabled ? h('td', {}, c.rewards ? h('span', { class: 'pill ok' }, `${c.rewards} free to give`) : `${'●'.repeat(c.card.filled)}${'○'.repeat(c.card.size - c.card.filled)}`) : null))),
       ),
       customers.length ? null : h('p', { class: 'muted center' }, 'No customers yet.'),
     );
@@ -926,7 +927,8 @@
       });
     const directions = h('textarea', { maxlength: '300', placeholder: 'e.g. White gate opposite the surau. Park along the road.' }, s.directions);
     const on = h('input', { type: 'checkbox', checked: s.loyalty.enabled });
-    const every = h('input', { type: 'number', min: '2', max: '100', value: String(s.loyalty.every) });
+    const runs = h('input', { type: 'number', min: '1', max: '20', value: String(s.loyalty.runs) });
+    const head = h('input', { type: 'number', min: '0', max: '5', value: String(s.loyalty.head_start) });
     const prep = h('textarea', { maxlength: '5000', rows: '18' }, s.prep_list);
     const file = h('input', { type: 'file', accept: 'image/*' });
     const upload = () =>
@@ -963,10 +965,12 @@
         'div',
         { class: 'card' },
         h('h3', {}, 'Loyalty'),
-        h('p', { class: 'muted small' }, 'Counts by phone number, including past runs. Party Sets and free items don’t count because they are already cheaper or free. Staff give the free wrap from the order; it is never automatic.'),
-        h('label', { class: 'toggle' }, on, 'Give regulars a free wrap'),
-        h('label', { class: 'field' }, 'Paid wraps needed for one free', every),
-        h('button', { class: 'btn primary', onclick: () => save({ loyalty: { enabled: on.checked, every: Number(every.value) } }) }, 'Save loyalty'),
+        h('p', { class: 'muted small' }, 'One circle is crossed off for each run they buy at and collect. Counts by phone number, including past runs. Staff give the free Classic from the order; it is never automatic.'),
+        h('label', { class: 'toggle' }, on, 'Give regulars a free Classic'),
+        h('label', { class: 'field' }, 'Runs they must come to', runs),
+        h('label', { class: 'field' }, 'Circles already crossed off (for show)', head),
+        h('p', { class: 'muted small' }, `Customers see a card of ${s.loyalty.runs + s.loyalty.head_start} circles with ${s.loyalty.head_start} already done.`),
+        h('button', { class: 'btn primary', onclick: () => save({ loyalty: { enabled: on.checked, runs: Number(runs.value), head_start: Number(head.value) } }) }, 'Save loyalty'),
       ),
       h(
         'div',

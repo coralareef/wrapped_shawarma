@@ -206,7 +206,7 @@
     {
       "code": "SAUCE_BANJIR",
       "label": "Sauce Banjir",
-      "price_delta_cents": 0,
+      "price_delta_cents": 100,
       "conflicts_with": []
     }
   ],

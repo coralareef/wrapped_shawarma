@@ -56,7 +56,7 @@ try {
   // 2. Classic with options
   step('add customised Classic x2');
   await page.locator('article.item', { hasText: 'Classic Shawarma' }).getByRole('button', { name: 'Add' }).click();
-  await page.getByRole('button', { name: /Extra Meat/ }).click();
+  await page.locator('.sheet .option', { hasText: 'Extra Meat' }).click();
   await page.getByRole('button', { name: /^No Spicy/ }).click();
   await page.getByRole('button', { name: /^Extra Spicy/ }).click(); // replaces No Spicy (one spice level)
   const pressed = await page.locator('.sheet .chip.on').allTextContents();
@@ -80,8 +80,20 @@ try {
 
   // 4. Checkout
   step('checkout');
+  // Slow signal: the slot numbers arrive while the customer is typing their name.
+  let release;
+  const held = new Promise((r) => (release = r));
+  await page.route('**/api/public/storefront', async (route) => (await held, route.continue()));
   await page.locator('.cartbar button').click();
   await page.waitForSelector('.sheet h2:text("Your order")');
+  await page.getByLabel('Your name *').pressSequentially('E2E ');
+  const answered = page.waitForResponse('**/api/public/storefront');
+  release();
+  await answered;
+  await page.waitForTimeout(150);
+  await page.keyboard.type('Tester');
+  assert((await page.getByLabel('Your name *').inputValue()) === 'E2E Tester', 'typing is not interrupted when slot numbers refresh');
+  await page.unroute('**/api/public/storefront');
   const totalText = await page.locator('.sheet .total strong').textContent();
   assert(totalText === 'B$60.00', `total should be B$60.00 (2x7 + 45 + 1), got ${totalText}`);
   await page.getByLabel('Your name *').fill('E2E Tester');
@@ -112,7 +124,7 @@ try {
   step(`placed ${orderNo}`);
   assert(/^WR-\d{8}[A-Z]?-(R\d+-)?\d{3}$/.test(orderNo), 'order number format');
   assert((await page.locator('.pickup-code').count()) === 0, 'pickup code hidden before payment');
-  const wa = await page.locator('#wa-optional').getAttribute('href');
+  const wa = await page.locator('#wa-send').getAttribute('href');
   assert(wa.startsWith('https://wa.me/6737500246?text='), 'WhatsApp link goes to the business number');
   assert(decodeURIComponent(wa).includes(orderUrl.split('/o/')[1]), 'WhatsApp text links to the order');
   await shot(page, '04-order-placed');

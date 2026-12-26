@@ -519,7 +519,7 @@ function regularLine() {
   return h(
     'div',
     { class: 'notice small', id: 'regular' },
-    `${c.name}: ${c.stamps} wraps so far${st.regular.loyalty.enabled && c.rewards === 0 ? `, ${c.to_next} more for a free one` : ''}. `,
+    `${c.name}: came to ${c.stamps} run${c.stamps === 1 ? '' : 's'}, ${c.wraps} wraps${c.card && !c.rewards ? `. Card ${c.card.filled} of ${c.card.size}, ${c.to_next} more run${c.to_next === 1 ? '' : 's'} for a free Classic` : ''}. `,
     left > 0 ? h('button', { class: 'btn sm ok', id: 'use-reward', onclick: () => addLine({ item_code: 'CLASSIC_SHAWARMA', quantity: 1, modifiers: [], party_config: null, comment: '', gift: 'LOYALTY' }) }, `Give free Classic (${left} to use)`) : null,
   );
 }
@@ -588,7 +588,7 @@ function pickupsTab() {
       { class: 'pcard', 'data-order': o.order_no },
       h('div', { class: 'row between' }, h('span', {}, h('span', { class: 'sv-code' }, o.pickup_code), ' ', h('strong', { class: 'ono' }, o.customer_name)), h('span', { class: `pill ${tone}` }, label)),
       h('div', { class: 'small' }, `${o.slot_label} · ${o.order_no}`, o.collector_name ? ` · for ${o.collector_name}` : '', o.bag_count > 1 ? ` · ${o.bag_count} bags` : ''),
-      o.name_clash ? h('span', { class: 'pill warn' }, 'Same name: ask for code') : null,
+      o.name_clash ? h('span', { class: 'pill warn' }, 'Two people, same name: ask for code') : null,
       h('div', { class: 'muted small' }, o.items),
       h(
         'div',

@@ -87,7 +87,7 @@ async function storefrontData(env: Env) {
     })),
     modifiers: modifiers
       .filter((m) => m.is_available)
-      .map((m) => ({ code: m.code, label: m.label, price_delta_cents: m.price_delta_cents, group: m.exclusive_group })),
+      .map((m) => ({ code: m.code, label: m.label, price_delta_cents: m.price_delta_cents, group: m.exclusive_group, hint: m.hint ?? null })),
   };
 }
 
@@ -253,10 +253,12 @@ publicRoutes.get('/o/:token', async (c) => {
   <main class="wrap">
     ${isNew && waiting
       ? html`<section class="card success" id="order-saved">
-      <h2>${needsTransfer ? 'Order saved! One more step: pay' : 'You’re all set! 🎉'}</h2>
-      <p>${needsTransfer
-        ? html`We have your order. Pay <strong>${formatBnd(order.total_cents)}</strong> below to get your pickup code.`
-        : 'We have your order. You don’t need to send us anything.'} Keep this page: it’s your receipt.</p>
+      <h2>✅ Order saved</h2>
+      <p>${waToBusiness ? html`Now send it to us on WhatsApp${needsTransfer ? ', then pay below' : ''}.` : 'We have your order.'}</p>
+      ${waToBusiness
+        ? html`<a class="btn wa" id="wa-send" href="${waToBusiness}" target="_blank" rel="noopener noreferrer">Send my order on WhatsApp</a>
+      <p class="muted small">The message is already written, just press Send. Forgot? No problem, we already have your order.</p>`
+        : ''}
     </section>`
       : ''}
 
@@ -322,15 +324,18 @@ publicRoutes.get('/o/:token', async (c) => {
       ${order.customer_note ? html`<p class="note">Note: ${order.customer_note}</p>` : ''}
     </section>
 
-    ${regular
-      ? html`<section class="card" id="loyalty"><h2>🐈‍⬛ Regulars</h2><p>${
-          regular.rewards > 0
-            ? `You have ${regular.rewards} free Classic waiting. Tell us when you collect!`
-            : `${regular.to_next} more wrap${regular.to_next === 1 ? '' : 's'} until a free Classic. Wraps count once collected; Party Sets don’t.`
-        }</p></section>`
+    ${regular?.card
+      ? html`<section class="card" id="loyalty"><h2>${regular.rewards ? 'Your card is full! 🎁' : 'Your Wrapped card'}</h2>
+      <div class="stamps">${Array.from({ length: regular.card.size }, (_, i) => {
+        const last = i === regular.card!.size - 1;
+        return html`<span class="stamp ${i < regular.card!.filled ? 'on' : ''}">${i < regular.card!.filled ? html`<img src="/brand/cat-wrap.png" alt="crossed off">` : last ? 'FREE' : String(i + 1)}</span>`;
+      })}</div>
+      <p>${regular.rewards
+        ? html`<strong>Your next Classic is free.</strong> Tell us when you collect.`
+        : html`<strong>${regular.to_next} more run${regular.to_next === 1 ? '' : 's'}</strong> and a Classic is on us.${waiting && regular.last_date !== run?.event_date ? (regular.to_next === 1 ? ' Collect this order and your card is full.' : ' Collect this order and we cross off the next one.') : ''}`}</p></section>`
       : ''}
 
-    ${waToBusiness
+    ${waToBusiness && !(isNew && waiting)
       ? html`<a class="btn ghost block" id="wa-optional" href="${waToBusiness}" target="_blank" rel="noopener noreferrer">Question? Message us on WhatsApp</a>`
       : ''}
     <p class="muted small center">Placed ${formatDateTime(order.created_at)}</p>

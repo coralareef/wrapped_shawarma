@@ -220,17 +220,21 @@ export function planTotals(orders: Pick<Order, 'id' | 'order_status'>[], items: 
 const TITLES = new Set(['pg', 'pgn', 'pengiran', 'dk', 'ak', 'awg', 'awang', 'dyg', 'dayang', 'hj', 'hjh', 'haji', 'hajah', 'dr', 'mr', 'mrs', 'ms']);
 
 /** "Aina" and "Aina Rahman" can't be told apart by first name, so both must show their pickup code. */
-export function clashingNames(orders: Pick<Order, 'id' | 'customer_name' | 'collector_name' | 'collector_type' | 'order_status'>[]): Set<number> {
+export function clashingNames(orders: (Pick<Order, 'id' | 'customer_name' | 'collector_name' | 'collector_type' | 'order_status'> & { customer_phone?: string })[]): Set<number> {
   const first = (n: string | null) => {
     const words = (n ?? '').toLowerCase().replace(/\./g, ' ').trim().split(/\s+/);
     return words.find((w) => !TITLES.has(w)) ?? words[0] ?? '';
   };
+  // Two orders on one phone number are one person: nothing to tell apart (staff see "Also has …" instead).
+  const people = new Map<string, Set<string>>();
   const seen = new Map<string, Set<number>>();
   for (const o of orders) {
     if (o.order_status === 'CANCELLED') continue;
     for (const n of new Set([first(o.customer_name), o.collector_type === 'SELF' ? '' : first(o.collector_name)])) {
-      if (n) seen.set(n, (seen.get(n) ?? new Set()).add(o.id));
+      if (!n) continue;
+      seen.set(n, (seen.get(n) ?? new Set()).add(o.id));
+      people.set(n, (people.get(n) ?? new Set()).add(o.customer_phone || `#${o.id}`));
     }
   }
-  return new Set([...seen.values()].filter((ids) => ids.size > 1).flatMap((ids) => [...ids]));
+  return new Set([...seen].filter(([n]) => people.get(n)!.size > 1).flatMap(([, ids]) => [...ids]));
 }

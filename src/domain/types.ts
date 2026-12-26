@@ -31,6 +31,8 @@ export interface Modifier {
   sort_order: number;
   /** Extra chicken portions per wrap/bowl (Extra Meat = 1). */
   extra_portions?: number;
+  /** One plain sentence: what this option means. */
+  hint?: string | null;
 }
 
 export interface Run {

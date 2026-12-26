@@ -11,12 +11,12 @@ so it keeps working when your laptop is off. No monthly SaaS fee, no Meta/WhatsA
 **Customer** (phone browser, from your Instagram bio / WhatsApp link):
 
 1. Opens the shop → sees **"X WRAPS LEFT!"** (live), the menu and prices.
-2. Adds items. Wraps can be customised (Extra Meat +$2, Extra Garlic +$1, No Pickles, spice level, Sauce Banjir, note).
+2. Adds items. Wraps can be customised (Extra Meat +$2, Extra Garlic +$1, Sauce Banjir +$1, No Pickles, spice level, note).
    Party Sets: choose 10 Classic / 10 Meaty / Mixed.
 3. Checkout: name, WhatsApp number, pickup time (only slots with room are selectable), who collects
    (me / friend / driver), payment (bank transfer or cash on pickup) → **Place order**.
 4. Gets their own order page (secret link) with:
-   - "Order saved": nothing to send, WhatsApp is only there for questions,
+   - "Order saved", with one button to send it to you on WhatsApp (already written). Not sent? You still have the order,
    - your bank details + **Upload payment screenshot**,
    - once you verify payment: their **4-digit pickup code** and the exact location / Google Maps pin,
      plus your directions and entrance photo if you add them in **Settings**.

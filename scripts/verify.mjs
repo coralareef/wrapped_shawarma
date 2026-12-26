@@ -49,8 +49,11 @@ for (const item of profile.menu) {
 }
 for (const mod of profile.modifiers) {
   const m = seed.match(new RegExp(`\\('${mod.code}', '[^']*', (\\d+),`));
+  // A later migration may have changed the price.
+  const later = [...seed.matchAll(new RegExp(`UPDATE modifiers SET price_delta_cents = (\\d+) WHERE code = '${mod.code}'`, 'g'))].pop();
+  const cents = Number((later ?? m)?.[1]);
   if (!m) fail(`seed missing modifier ${mod.code}`);
-  else if (Number(m[1]) !== mod.price_delta_cents) fail(`${mod.code} delta ${m[1]} != profile ${mod.price_delta_cents}`);
+  else if (cents !== mod.price_delta_cents) fail(`${mod.code} delta ${cents} != profile ${mod.price_delta_cents}`);
 }
 
 let tracked = [];
