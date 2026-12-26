@@ -11,7 +11,8 @@
     "verify": "node scripts/verify.mjs && npm run typecheck && npm test",
     "db:init:local": "wrangler d1 migrations apply DB --local",
     "db:demo:local": "wrangler d1 execute DB --local --file=db/demo-run.sql",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "update-live": "node scripts/update-live.mjs"
   },
   "dependencies": {
     "hono": "^4.13.0",

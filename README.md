@@ -159,8 +159,8 @@ You need: your Cloudflare login, your dashboard password idea, and your bank acc
 8. Open `<address>/admin` → log in → create a Run → **Open preorders** → place a test order from your phone → cancel it.
 9. Set up the tablet till (section above), then put the shop link in your Instagram bio and WhatsApp greeting.
 
-Updating later: download the new ZIP, copy your `wrangler.toml` `database_id` into it, run `npm install` and
-`npm run deploy` (secrets and data stay).
+Updating later: download the new ZIP, extract it, open Command Prompt in that folder and run `npm install`, then
+`npm run update-live`. It logs in, finds the database, saves a backup, updates, and checks the shop (secrets and data stay).
 
 Optional auto-deploy: add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub repository secrets;
 every push to `main` then runs the tests and deploys (`.github/workflows/deploy.yml`).
