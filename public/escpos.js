@@ -198,7 +198,11 @@ export function buildReceipt(r, opts = {}) {
   p.line(`Brunei Shawarma - @${r.instagram || 'shawarma.bn'}`);
   if (opts.banner) p.feed(1).invert(true).bold(true).line(` ${opts.banner} `).invert(false).bold(false);
   p.align('left').rule('=');
-  p.bold(true).line(`Order ${r.order_no}`).bold(false);
+  // What people ask for at the table comes first: code, then name. The order number is only a small reference.
+  if (r.pickup_code && r.status !== 'COLLECTED' && r.status !== 'CANCELLED') {
+    p.align('center').line('PICKUP CODE').bold(true).size(2, 2).line(r.pickup_code).size(1, 1).bold(false).align('left');
+  }
+  if (r.walk_in) p.bold(true).line(`Order ${r.order_no}`).bold(false);
   p.line(r.heading);
   p.lines(wrapText(r.when_label, cols));
   if (r.customer_name && !(r.walk_in && r.customer_name === 'Walk-in')) p.lines(wrapText(`Name: ${r.customer_name}`, cols));
@@ -219,9 +223,7 @@ export function buildReceipt(r, opts = {}) {
   if (r.paid) p.line(r.payment_label);
   else p.bold(true).invert(true).line(` ${r.payment_label} `).invert(false).bold(false);
   if (!r.walk_in) p.line(`Bags: ${r.bags}`);
-  if (r.pickup_code && r.status !== 'COLLECTED' && r.status !== 'CANCELLED') {
-    p.feed(1).align('center').line('PICKUP CODE').bold(true).size(2, 2).line(r.pickup_code).size(1, 1).bold(false).align('left');
-  } else if (!r.walk_in && !r.paid && !r.pickup_code && r.status !== 'CANCELLED') {
+  if (!r.walk_in && !r.paid && !r.pickup_code && r.status !== 'CANCELLED') {
     p.line('Pickup code: after payment');
   }
   if (opts.staffNote) p.feed(1).bold(true).lines(wrapText(`STAFF NOTE: ${opts.staffNote}`, cols)).bold(false);
@@ -233,6 +235,7 @@ export function buildReceipt(r, opts = {}) {
     p.line(r.walk_in ? 'Scan for your e-receipt' : 'Scan to see the order');
   }
   p.feed(1).line('Thank you! See you next run :)');
+  if (!r.walk_in) p.line(`Ref ${r.order_no}`);
   p.line(r.created_label);
   p.align('left');
   if (opts.openDrawer) p.drawer();

@@ -1,5 +1,7 @@
 # Wrapped — online ordering + owner dashboard
 
+**Running a pickup day?** Start with [docs/run3-workflow.md](docs/run3-workflow.md).
+
 Take App / Pasan-style ordering for **Wrapped (@shawarma.bn)**, built for the Run model
 (one pop-up pickup day, ~200 wraps, pickup time slots). Runs on Cloudflare (Workers + D1),
 so it keeps working when your laptop is off. No monthly SaaS fee, no Meta/WhatsApp API setup.
@@ -14,18 +16,22 @@ so it keeps working when your laptop is off. No monthly SaaS fee, no Meta/WhatsA
 3. Checkout: name, WhatsApp number, pickup time (only slots with room are selectable), who collects
    (me / friend / driver), payment (bank transfer or cash on pickup) → **Place order**.
 4. Gets their own order page (secret link) with:
-   - a green **"Send order to Wrapped on WhatsApp"** button (opens a chat to your number with the order pre-typed),
+   - "Order saved": nothing to send, WhatsApp is only there for questions,
    - your bank details + **Upload payment screenshot**,
-   - once you verify payment: their **4-digit pickup code** and the exact location / Google Maps pin.
+   - once you verify payment: their **4-digit pickup code** and the exact location / Google Maps pin,
+     plus your directions and entrance photo if you add them in **Settings**.
 
 **You** (`/admin`, phone or laptop):
 
 - **Orders**: filter *To verify / Unpaid / To collect / Ready / Collected / Cancelled*, search by name, phone, order no. or code.
-  Tap an order → see the screenshot → **✓ Verify paid** → tap **WhatsApp: Send payment confirmed** (message with
-  pickup code + location is pre-written). Then **Mark ready**, **✓ Collected**. Cash orders: **✓ Cash + collected**.
+  Tap an order → see the screenshot → **Transfer seen in bank** → tap **WhatsApp: Send payment confirmed** (message with
+  pickup code + location is pre-written). Then **Mark ready**, **✓ Collected**. Cash orders: **Cash B$X + collected**.
+  Chose cash but transferred (or the other way round)? Tap how the money really came.
   **Cancel** frees the wraps immediately. Every change is kept in the order's History.
 - **+ Order**: enter Instagram/phone/walk-in orders with the same menu, capacity rules and order numbers.
-- **Kitchen**: Classic/Meaty wraps (Party Sets split), rice bowls, sauces, drinks, special requests, per-slot counts;
+- **Run day**: live Kitchen, Packing and Pickup screens for the day itself.
+- **Regulars**: customers by phone number. **Settings**: directions, entrance photo, loyalty, prep checklist.
+- **Kitchen**: totals (chicken, stickers, Banjir), paper checklists and stickers, Classic/Meaty wraps (Party Sets split), rice bowls, sauces, drinks, special requests, per-slot counts;
   **Print bag labels** (split bags print `/ A`, `/ B`), **Export CSV**, **Full backup**.
 - **Run & slots**: create a Run (date, total wraps, pickup slots), open/close preorders, optional automatic
   open/close times, change slot capacity, turn slots off.
@@ -97,8 +103,9 @@ npm run dev                           # http://127.0.0.1:8787  and  /admin
 Checks:
 
 ```bash
-npm run verify        # repo checks + typecheck + 79 tests (real local D1, incl. concurrency, receipt encoder)
+npm run verify        # repo checks + typecheck + tests (real local D1, incl. concurrency, receipt encoder)
 ADMIN_TOKEN=... node scripts/e2e.mjs   # full browser test against `npm run dev` (incl. till + mock printer)
+ADMIN_TOKEN=... node scripts/e2e-runday.mjs   # kitchen, packing, pickup and paper rehearsal (local only)
 npm run smoke         # read-only checks against BASE_URL (safe on production)
 ```
 
@@ -170,5 +177,6 @@ every push to `main` then runs the tests and deploys (`.github/workflows/deploy.
 - Online orders print automatically only while the Till is open on a tablet with a Bluetooth (BLE) or USB printer
   connected. RawBT and the print dialog need one tap per receipt (Android does not let web pages print silently).
 - Card terminals are not connected; record card/QR payments with **Transfer / QR**.
-- One admin password shared by everyone who runs the dashboard.
+- One admin password shared by everyone who runs the dashboard. The name on each device is only a label in the history.
+- The run-day screens need internet. If it drops they say so and save nothing: use the paper checklist.
 - Screenshots are compressed in the browser and stored in the database (max ~1.9 MB each, 5 per order).

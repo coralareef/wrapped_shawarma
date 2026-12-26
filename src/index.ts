@@ -3,6 +3,7 @@ import type { AppEnv } from './env';
 import { adminConfigured } from './routes/auth';
 import { adminRoutes } from './routes/admin';
 import { publicRoutes } from './routes/public';
+import { serviceRoutes } from './routes/service';
 
 const app = new Hono<AppEnv>();
 
@@ -42,6 +43,7 @@ app.get('/health', async (c) => {
 
 app.route('/', publicRoutes);
 app.route('/', adminRoutes);
+app.route('/', serviceRoutes);
 
 app.notFound((c) => c.text('Not found', 404));
 app.onError((err, c) => {

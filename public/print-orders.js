@@ -146,7 +146,7 @@ function rowEl(r) {
     h(
       'div',
       {},
-      h('div', { class: 'row between' }, h('strong', {}, x.order_no), h('strong', {}, x.pickup_code ? `Code ${x.pickup_code}` : 'No code yet')),
+      h('div', { class: 'row between' }, h('strong', {}, x.pickup_code || 'No code yet'), h('span', { class: 'muted small' }, x.order_no)),
       h('div', {}, h('strong', {}, x.customer_name), ` · ${r.slot_label}`),
       h('div', { class: 'muted small' }, x.lines.map((l) => `${l.qty}× ${l.name}${l.detail ? ` (${l.detail})` : ''}`).join(', ')),
       r.admin_note ? h('div', { class: 'small error' }, `Your note: ${r.admin_note}`) : null,

@@ -3,7 +3,7 @@
   'use strict';
   const root = document.getElementById('admin-root');
   const cfg = JSON.parse(document.getElementById('admin-config').textContent);
-  const st = { runs: [], runId: null, dash: null, tab: 'orders', filter: null, q: '', menu: null };
+  const st = { runs: [], runId: null, dash: null, tab: 'orders', filter: null, q: '', menu: null, customers: null, settings: null };
 
   // ---------- helpers ----------
   function h(tag, attrs, ...kids) {
@@ -15,7 +15,7 @@
       else if (k === 'value' && (tag === 'input' || tag === 'select' || tag === 'textarea')) el.value = v;
       else el.setAttribute(k, v === true ? '' : v);
     }
-    for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid.nodeType ? kid : String(kid));
+    for (const kid of kids.flat(2)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid.nodeType ? kid : String(kid));
     if (tag === 'select' && attrs && attrs.value !== undefined) el.value = attrs.value;
     return el;
   }
@@ -28,7 +28,7 @@
   async function api(method, url, body) {
     const r = await fetch(url, {
       method,
-      headers: { 'X-Requested-With': 'wrapped-admin', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { 'X-Requested-With': 'wrapped-admin', 'X-Staff-Name': encodeURIComponent(localStorage.getItem('wrapped.staff') || ''), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       cache: 'no-store',
     });
@@ -41,6 +41,7 @@
     return json;
   }
   function toast(msg, err) {
+    document.querySelectorAll('.toast').forEach((x) => x.remove());
     const t = h('div', { class: `toast${err ? ' err' : ''}`, role: 'status' }, msg);
     document.body.append(t);
     setTimeout(() => t.remove(), err ? 5000 : 2500);
@@ -55,11 +56,12 @@
 
   const PAY = {
     PAID: ['Paid', 'ok'],
-    PROOF_RECEIVED: ['Check payment', 'warn'],
+    PROOF_RECEIVED: ['Check transfer', 'warn'],
     UNPAID: ['Unpaid', 'alert'],
     REFUNDED: ['Refunded', 'muted'],
   };
   function payPill(o) {
+    if (o.payment_status === 'PAID' && o.paid_method) return h('span', { class: 'pill ok' }, o.paid_method === 'CASH' ? 'Paid · cash' : 'Paid · transfer');
     if (o.payment_method === 'CASH' && o.payment_status === 'UNPAID') return h('span', { class: 'pill info' }, 'Cash due');
     const [t, c] = PAY[o.payment_status];
     return h('span', { class: `pill ${c}` }, t);
@@ -94,9 +96,11 @@
   const isVerify = (o) => o.payment_status === 'PROOF_RECEIVED' && o.order_status !== 'CANCELLED';
   const FILTERS = [
     ['verify', 'To verify', isVerify],
+    ['notes', 'Read notes', (o) => o.check_notes],
     ['unpaid', 'Unpaid', (o) => o.payment_method === 'BANK_TRANSFER' && o.payment_status === 'UNPAID' && o.order_status !== 'CANCELLED'],
     ['active', 'To collect', (o) => o.order_status === 'PLACED' || o.order_status === 'READY'],
     ['ready', 'Ready', (o) => o.order_status === 'READY'],
+    ['owed', 'Collected, not paid', (o) => o.order_status === 'COLLECTED' && (o.payment_status === 'UNPAID' || o.payment_status === 'PROOF_RECEIVED')],
     ['collected', 'Collected', (o) => o.order_status === 'COLLECTED'],
     ['cancelled', 'Cancelled', (o) => o.order_status === 'CANCELLED'],
     ['all', 'All', () => true],
@@ -126,6 +130,20 @@
           )
         : null,
       h('span', { class: 'grow' }),
+      h(
+        'button',
+        {
+          class: 'btn sm',
+          id: 'staff-name',
+          onclick: () => {
+            const v = prompt('Who is using this device? The name is saved with every change.', localStorage.getItem('wrapped.staff') || '');
+            if (v !== null) localStorage.setItem('wrapped.staff', v.trim().slice(0, 30));
+            render();
+          },
+        },
+        localStorage.getItem('wrapped.staff') || 'Your name?',
+      ),
+      st.runId ? h('a', { href: `/admin/service?run=${st.runId}&view=checklist`, class: 'btn sm', id: 'open-service' }, 'Run day') : null,
       h('a', { href: '/admin/pos', class: 'btn sm', id: 'open-till' }, '🧾 Till'),
       st.runId ? h('a', { href: `/admin/new-order?run=${st.runId}`, class: 'btn sm primary' }, '+ Order') : null,
       h('a', { href: '/admin/logout' }, 'Log out'),
@@ -190,6 +208,9 @@
         h('strong', { style: 'font-size:1.4rem' }, `${run.left} WRAPS LEFT`),
         h('span', { class: 'muted' }, `${run.booked} / ${run.capacity} booked`),
       ),
+      run.chicken.capacity === null
+        ? h('p', { class: 'notice small', id: 'chicken-unset' }, `Chicken limit is not set, so the shop could sell more meat than you have (${run.chicken.booked} portions sold so far). Set it in Run & slots.`)
+        : h('div', { class: 'muted small', id: 'chicken-line' }, `Chicken: ${run.chicken.left} of ${run.chicken.capacity} portions left. Extra Meat uses 2.`),
       h('div', { class: 'meter', style: 'margin-top:.3rem' }, h('span', { style: `width:${Math.min(pct, 100)}%` })),
       h(
         'div',
@@ -200,6 +221,12 @@
         tile('To verify', money(m.proof_received_cents)),
         tile('Unpaid transfer', money(m.unpaid_transfer_cents)),
         tile('Cash due', money(m.cash_due_cents)),
+      ),
+      h(
+        'p',
+        { class: 'muted small', id: 'money-split' },
+        `Received: ${money(m.paid_cash_cents)} cash · ${money(m.paid_transfer_cents)} transfer${m.paid_unknown_cents ? ` · ${money(m.paid_unknown_cents)} from before this was recorded` : ''}.`,
+        m.owed_after_handover_cents ? h('strong', { class: 'error' }, ` ${money(m.owed_after_handover_cents)} handed over but not paid.`) : null,
       ),
     );
   }
@@ -215,13 +242,17 @@
         ['kitchen', 'Kitchen'],
         ['run', 'Run & slots'],
         ['menu', 'Menu'],
-      ].map(([k, label]) => h('button', { class: st.tab === k ? 'on' : '', onclick: () => ((st.tab = k), render(), k === 'menu' && loadMenu()) }, label)),
+        ['customers', 'Regulars'],
+        ['settings', 'Settings'],
+      ].map(([k, label]) => h('button', { class: st.tab === k ? 'on' : '', onclick: () => ((st.tab = k), render(), k === 'menu' && loadMenu(), k === 'customers' && loadCustomers(), k === 'settings' && loadSettings()) }, label)),
     );
   }
   function tabBody() {
     if (st.tab === 'kitchen') return kitchenTab();
     if (st.tab === 'run') return runTab();
     if (st.tab === 'menu') return menuTab();
+    if (st.tab === 'customers') return customersTab();
+    if (st.tab === 'settings') return settingsTab();
     return ordersTab();
   }
 
@@ -258,7 +289,7 @@
       h('input', {
         class: 'search',
         type: 'search',
-        placeholder: 'Search name, phone, order no, pickup code…',
+        placeholder: 'Search pickup code, name, phone…',
         value: st.q,
         oninput: (e) => {
           st.q = e.target.value;
@@ -276,10 +307,17 @@
     return h(
       'button',
       { class: 'ocard', type: 'button', onclick: () => openOrder(o.id) },
-      h('div', {}, h('span', { class: 'no' }, o.order_no), ' ', h('span', { class: 'muted small' }, `· ${o.slot_label}`)),
+      h('div', {}, h('span', { class: 'code' }, o.pickup_code), ' ', h('strong', {}, o.customer_name), o.collector_type !== 'SELF' ? h('span', { class: 'muted small' }, ` → ${o.collector_name || o.collector_type.toLowerCase()}`) : null),
       h('div', { class: 'pills' }, payPill(o), statusPill(o)),
-      h('div', {}, h('strong', {}, o.customer_name), o.collector_type !== 'SELF' ? h('span', { class: 'muted small' }, ` → ${o.collector_name || o.collector_type.toLowerCase()}`) : null),
-      h('div', { class: 'small', style: 'text-align:right' }, h('strong', {}, money(o.total_cents)), ` · ${o.total_wraps}w`, o.proofs ? ' · 🧾' : '', o.has_notes ? ' · 📝' : '', o.bag_count > 1 ? ` · ${o.bag_count} bags` : ''),
+      h(
+        'div',
+        { class: 'row wrap-row small' },
+        h('span', { class: 'muted' }, `${o.slot_label} · ${o.order_no}`),
+        o.check_notes ? h('span', { class: 'pill warn' }, 'Read note') : null,
+        o.same_person ? h('span', { class: 'pill info' }, 'Has another order') : null,
+        o.name_clash && !o.same_person ? h('span', { class: 'pill muted' }, 'Same name as another') : null,
+      ),
+      h('div', { class: 'small', style: 'text-align:right' }, h('strong', {}, money(o.total_cents)), ` · ${o.total_wraps}w`, o.proofs ? ' · 🧾' : '', o.has_notes && !o.check_notes ? ' · 📝' : '', o.bag_count > 1 ? ` · ${o.bag_count} bags` : ''),
       h('div', { class: 'its' }, o.items),
     );
   }
@@ -320,7 +358,7 @@
       }
       const res = await guard(async () => {
         let r;
-        for (const a of Array.isArray(action) ? action : [action]) r = await api('POST', `/api/admin/orders/${o.id}/actions/${a}`, { reason: reason || null });
+        for (const a of Array.isArray(action) ? action : [action]) r = await api('POST', `/api/admin/orders/${o.id}/actions/${a}`, { reason: reason || null, method: opts.method || null });
         return r;
       });
       if (res) {
@@ -330,18 +368,38 @@
       }
     };
 
-    const active = o.order_status === 'PLACED' || o.order_status === 'READY';
-    const payBtns = [];
-    if (active && (o.payment_status === 'UNPAID' || o.payment_status === 'PROOF_RECEIVED')) {
-      payBtns.push(
-        h(
-          'button',
-          { class: 'btn ok', onclick: act('mark_paid', { done: 'Marked paid', confirm: o.payment_method === 'CASH' ? null : o.payment_status === 'UNPAID' ? 'No screenshot uploaded. Mark paid anyway (you checked your bank)?' : null }) },
-          o.payment_method === 'CASH' ? '✓ Cash received' : '✓ Verify paid',
-        ),
+    const reloadBehind = () => guard(async () => (await loadDash(), renderKeepModal()));
+    const extra = (url, body, done) =>
+      guard(async () => {
+        const r = await api('POST', url, body);
+        toast(done);
+        showOrder(r);
+        await reloadBehind();
+      });
+    function giftBox() {
+      const item = h('select', { 'aria-label': 'Free item' }, d.gift_items.map((m) => h('option', { value: m.code }, m.name)));
+      const give = (reason) => () => extra(`/api/admin/orders/${o.id}/gift`, { item_code: item.value, reason }, 'Free item added: the kitchen will see it');
+      return h(
+        'details',
+        { class: 'box', id: 'gift-box' },
+        h('summary', {}, 'Add a free item'),
+        h('div', { class: 'row wrap-row', style: 'margin-top:.5rem' }, item, h('button', { class: 'btn sm', onclick: give('COMPLIMENTARY') }, 'Add free (birthday, sorry, thank you)'), d.customer && d.customer.rewards > 0 ? h('button', { class: 'btn sm ok', onclick: give('LOYALTY') }, 'Use loyalty reward') : null),
+        h('p', { class: 'muted small' }, 'B$0.00 for the customer. It still uses a wrap and chicken, and goes on the kitchen screen and stickers.'),
       );
     }
-    if (o.payment_status === 'PROOF_RECEIVED') payBtns.push(h('button', { class: 'btn danger', onclick: act('reject_proof', { prompt: 'Reason (sent to nobody, kept in history):', done: 'Screenshot rejected' }) }, 'Reject screenshot'));
+
+    const active = o.order_status === 'PLACED' || o.order_status === 'READY';
+    const payBtns = [];
+    const unpaid = o.payment_status === 'UNPAID' || o.payment_status === 'PROOF_RECEIVED';
+    const bankCheck = `Have you seen ${money(o.total_cents)} in the bank app?`;
+    if ((active || o.order_status === 'COLLECTED') && unpaid) {
+      payBtns.push(
+        h('button', { class: 'btn ok', id: 'paid-transfer', onclick: act('mark_paid', { done: 'Paid by transfer', method: 'BANK_TRANSFER', confirm: o.payment_status === 'UNPAID' ? bankCheck : null }) }, 'Transfer seen in bank'),
+        h('button', { class: 'btn ok', id: 'paid-cash', onclick: act('mark_paid', { done: 'Paid cash', method: 'CASH' }) }, 'Paid cash'),
+      );
+      if (o.payment_status === 'UNPAID') payBtns.push(h('button', { class: 'btn', onclick: act('claim_transfer', { done: 'On the “to verify” list' }) }, 'Says they transferred'));
+    }
+    if (o.payment_status === 'PROOF_RECEIVED') payBtns.push(h('button', { class: 'btn danger', onclick: act('reject_proof', { prompt: 'Reason (sent to nobody, kept in history):', done: 'Back to unpaid' }) }, 'Money not found'));
     if (o.payment_status === 'PAID' && active) payBtns.push(h('button', { class: 'btn sm', onclick: act('mark_unpaid', { confirm: 'Set back to unpaid?' }) }, 'Undo paid'));
     if (o.order_status === 'CANCELLED' && (o.payment_status === 'PAID' || o.payment_status === 'PROOF_RECEIVED'))
       payBtns.push(h('button', { class: 'btn', onclick: act('mark_refunded', { confirm: 'Mark as refunded (you already sent the money back)?' }) }, 'Mark refunded'));
@@ -350,8 +408,11 @@
     if (o.order_status === 'PLACED') fulBtns.push(h('button', { class: 'btn', onclick: act('mark_ready', { done: 'Marked ready' }) }, 'Mark ready'));
     if (o.order_status === 'READY') fulBtns.push(h('button', { class: 'btn sm', onclick: act('undo_ready') }, 'Undo ready'));
     if (active && o.payment_status === 'PAID') fulBtns.push(h('button', { class: 'btn primary', onclick: act('mark_collected', { done: 'Collected ✓' }) }, '✓ Collected'));
-    if (active && o.payment_method === 'CASH' && o.payment_status === 'UNPAID')
-      fulBtns.push(h('button', { class: 'btn primary', onclick: act(['mark_paid', 'mark_collected'], { done: 'Cash received + collected ✓' }) }, `✓ Cash ${money(o.total_cents)} + collected`));
+    if (active && unpaid)
+      fulBtns.push(
+        h('button', { class: 'btn primary', id: 'cash-collected', onclick: act('pay_and_collect', { done: 'Cash received + collected', method: 'CASH' }) }, `Cash ${money(o.total_cents)} + collected`),
+        h('button', { class: 'btn sm', onclick: act('collect_unpaid', { prompt: `Hand over WITHOUT payment (${money(o.total_cents)})? Write who agreed and why:`, done: 'Collected, still to pay' }) }, 'Give now, pay later…'),
+      );
     if (o.order_status === 'COLLECTED') fulBtns.push(h('button', { class: 'btn sm', onclick: act('undo_collected', { confirm: 'Undo collected?' }) }, 'Undo collected'));
     if (active) fulBtns.push(h('button', { class: 'btn danger', onclick: act('cancel', { prompt: 'Cancel this order? It frees its wraps. Reason (optional):', done: 'Cancelled — wraps released' }) }, 'Cancel order'));
 
@@ -394,7 +455,7 @@
       h(
         'div',
         { class: 'sheet-head' },
-        h('div', {}, h('h2', {}, o.order_no), h('div', { class: 'row wrap-row' }, payPill(o), statusPill(o), h('span', { class: 'muted small' }, `${o.source === 'ADMIN' ? 'manual' : 'web'} · ${when(o.created_at)}`))),
+        h('div', {}, h('h2', {}, d.walk_in ? o.order_no : `${o.pickup_code} · ${o.customer_name}`), h('div', { class: 'row wrap-row' }, payPill(o), statusPill(o), h('span', { class: 'muted small' }, `${o.order_no} · ${o.source === 'ADMIN' ? 'manual' : 'web'} · ${when(o.created_at)}`))),
         h('button', { class: 'x', onclick: closeModal, 'aria-label': 'Close' }, '×'),
       ),
       h(
@@ -411,8 +472,49 @@
             ? h('div', { style: 'margin-top:.5rem' }, h('strong', {}, 'Counter sale'), ` · ${when(o.created_at)}`)
             : h('div', { style: 'margin-top:.5rem' }, h('span', { class: 'muted small' }, 'Pickup '), h('strong', {}, o.slot_label), o.bag_count > 1 ? ` · ${o.bag_count} bags` : ''),
         ),
-        h('div', {}, h('div', { class: 'muted small' }, 'Pickup code (ask collector)'), h('div', { class: 'code-big' }, o.pickup_code)),
+        d.walk_in ? null : h('div', {}, h('div', { class: 'muted small' }, 'Pickup code (ask collector)'), h('div', { class: 'code-big' }, o.pickup_code)),
       ),
+      d.customer && (d.customer.visits > 0 || d.customer.loyalty_on)
+        ? h(
+            'p',
+            { class: 'small', id: 'regular-line' },
+            `Collected on ${d.customer.visits} run${d.customer.visits === 1 ? '' : 's'} before · ${d.customer.stamps} wraps so far`,
+            d.customer.loyalty_on ? (d.customer.rewards ? h('strong', {}, ` · ${d.customer.rewards} free wrap${d.customer.rewards === 1 ? '' : 's'} to give`) : ` · ${d.customer.to_next} more for a free one`) : null,
+          )
+        : null,
+      active && d.same_person.length
+        ? h(
+            'div',
+            { class: 'notice', id: 'same-person' },
+            h('strong', {}, 'Same phone number, more than one order'),
+            d.same_person.map((x) =>
+              h(
+                'div',
+                { class: 'row between wrap-row', style: 'margin-top:.4rem' },
+                h('span', {}, h('b', {}, x.pickup_code), ` ${x.customer_name} · ${x.slot_label} · ${money(x.total_cents)}`),
+                x.cant_merge
+                  ? h('span', { class: 'small' }, `Hand over together. ${x.cant_merge}`)
+                  : h(
+                      'button',
+                      {
+                        class: 'btn sm dark',
+                        onclick: () =>
+                          confirm(`Put ${x.pickup_code} into this order? The customer then has one code: ${o.pickup_code}. Tell them, because ${x.pickup_code} stops working. This can’t be undone.`) &&
+                          extra(`/api/admin/orders/${o.id}/merge`, { other_id: x.id }, `Combined into ${o.pickup_code}`),
+                      },
+                      'Combine into this order',
+                    ),
+              ),
+            ),
+          )
+        : null,
+      d.kitchen.check
+        ? h(
+            'button',
+            { class: 'btn dark block', id: 'read-note', onclick: () => window.WrappedNotes.open(o.id, (r) => (toast('Kitchen updated'), showOrder(r), reloadBehind())).catch((e) => toast(e.message, true)) },
+            'Read the note and tell the kitchen',
+          )
+        : null,
       h(
         'ul',
         { class: 'lines' },
@@ -420,7 +522,7 @@
           h(
             'li',
             {},
-            h('div', {}, h('strong', {}, `${i.quantity}× ${i.item_name}`), i.modifiers_label ? h('div', { class: 'mods' }, i.modifiers_label) : null, i.comment ? h('div', { class: 'note' }, `“${i.comment}”`) : null),
+            h('div', {}, h('strong', {}, `${i.quantity}× ${i.item_name}`), i.modifiers_label ? h('div', { class: 'mods' }, i.modifiers_label) : null, i.gift_reason ? h('span', { class: 'pill ok' }, i.gift_reason === 'LOYALTY' ? 'Free: loyalty' : 'Free') : null, i.comment ? h('div', { class: 'note' }, `“${i.comment}”`) : null),
             h('div', {}, money(i.line_total_cents)),
           ),
         ),
@@ -438,13 +540,14 @@
               { class: 'proofs' },
               d.proofs.map((p) => h('a', { href: `/admin/proofs/${p.id}`, target: '_blank', rel: 'noopener', title: when(p.created_at) }, h('img', { src: `/admin/proofs/${p.id}`, alt: 'Payment screenshot', loading: 'lazy' }))),
             ),
-            h('div', { class: 'muted small' }, `Check the amount ${money(o.total_cents)} and reference ${o.order_no} in your bank app before verifying.`),
+            h('div', { class: 'muted small' }, `Check the amount ${money(o.total_cents)} and reference ${o.order_no} in your bank app before marking it paid.`),
           )
         : o.payment_method === 'BANK_TRANSFER' && o.payment_status === 'UNPAID' && o.order_status !== 'CANCELLED'
           ? h('p', { class: 'muted small' }, 'No screenshot yet.')
           : null,
       payBtns.length ? h('div', { class: 'actions' }, payBtns) : null,
       fulBtns.length ? h('div', { class: 'actions' }, fulBtns) : null,
+      o.order_status === 'PLACED' ? giftBox(d) : null,
       d.whatsapp
         ? h(
             'div',
@@ -452,7 +555,7 @@
             h('a', { class: 'btn wa', href: d.whatsapp.url, target: '_blank', rel: 'noopener noreferrer', style: 'margin-bottom:0' }, `WhatsApp: ${d.whatsapp.label}`),
             h('div', { class: 'wa-preview' }, d.whatsapp.text),
           )
-        : h('p', { class: 'muted small' }, 'No customer phone number — add one below to message them.'),
+        : h('p', { class: 'muted small' }, o.merged_into ? 'Combined into another order.' : 'No customer phone number: add one below to message them.'),
       h(
         'div',
         { class: 'actions' },
@@ -509,7 +612,7 @@
         h(
           'ul',
           { class: 'events' },
-          d.events.map((e) => h('li', {}, `${when(e.created_at)} · ${e.actor} · ${e.action.replace(/_/g, ' ')}${e.detail ? ` — ${e.detail}` : ''}`)),
+          d.events.map((e) => h('li', {}, `${when(e.created_at)} · ${e.staff || e.actor} · ${e.action.replace(/_/g, ' ')}${e.detail ? ` — ${e.detail}` : ''}`)),
         ),
       ),
     );
@@ -533,8 +636,20 @@
       h(
         'div',
         { class: 'actions' },
-        h('a', { class: 'btn dark', href: `/admin/print?run=${run.id}` }, '🖨 Print receipts'),
-        h('a', { class: 'btn', href: `/admin/runs/${run.id}/labels`, target: '_blank' }, '🏷 Print bag labels'),
+        h('a', { class: 'btn dark', href: `/admin/service?run=${run.id}&view=kitchen` }, 'Kitchen screen'),
+        h('a', { class: 'btn dark', href: `/admin/service?run=${run.id}&view=packing` }, 'Packing screen'),
+        h('a', { class: 'btn dark', href: `/admin/service?run=${run.id}&view=checklist` }, 'Pickup screen'),
+      ),
+      h(
+        'div',
+        { class: 'actions', id: 'paper' },
+        h('strong', {}, 'Print:'),
+        h('a', { class: 'btn', href: `/admin/runs/${run.id}/checklist` }, 'Pickup checklist'),
+        h('a', { class: 'btn', href: `/admin/runs/${run.id}/kitchen` }, 'Kitchen sheet'),
+        h('a', { class: 'btn', href: `/admin/runs/${run.id}/stickers` }, 'Wrap stickers'),
+        h('a', { class: 'btn', href: `/admin/prep-list?run=${run.id}` }, 'Prep checklist'),
+        h('a', { class: 'btn', href: `/admin/print?run=${run.id}` }, '🖨 Receipts'),
+        h('a', { class: 'btn', href: `/admin/runs/${run.id}/labels`, target: '_blank' }, '🏷 Bag labels'),
         h('a', { class: 'btn', href: `/api/admin/runs/${run.id}/export.csv` }, '⬇ Export CSV'),
         h('a', { class: 'btn', href: '/api/admin/backup.json' }, '⬇ Full backup'),
       ),
@@ -547,6 +662,21 @@
         tile('Total wrap units', k.total_wraps, true),
       ),
       h('p', { class: 'muted small' }, 'Classic/Meaty totals include wraps inside Party Sets. Cancelled orders are excluded.'),
+      h(
+        'div',
+        { class: 'tiles', id: 'plan-tiles' },
+        tile('Chicken portions', st.dash.plan.chicken_portions),
+        tile('Cooked chicken', `${(st.dash.plan.cooked_grams / 1000).toFixed(2)} kg`),
+        tile('Sauce Banjir', st.dash.plan.banjir_mains),
+        tile('Extra Garlic', st.dash.plan.extra_garlic_mains),
+        tile('Stickers', st.dash.plan.stickers),
+        tile('Free items', st.dash.plan.gifts),
+      ),
+      h(
+        'p',
+        { class: 'muted small' },
+        `Cooked weight uses the grams set in Menu (80 g a portion, Extra Meat = 2 portions).${st.dash.plan.grams_assumed_for.length ? ` ${st.dash.plan.grams_assumed_for.join(', ')} was never weighed, so it is counted at 80 g for now: weigh one and set it in Menu.` : ''} Buy more raw chicken than this, because it shrinks when cooked.`,
+      ),
       h(
         'div',
         { class: 'grid2', style: 'margin-top:1rem' },
@@ -599,6 +729,7 @@
       name: h('input', { type: 'text', value: run.name, maxlength: '80' }),
       event_date: h('input', { type: 'date', value: run.event_date }),
       capacity_wraps: h('input', { type: 'number', min: '0', value: String(run.capacity) }),
+      capacity_portions: h('input', { type: 'number', min: '0', placeholder: 'not set', value: run.chicken.capacity === null ? '' : String(run.chicken.capacity) }),
       orders_open_at: h('input', { type: 'datetime-local', value: toLocalInput(run.opens_at) }),
       orders_close_at: h('input', { type: 'datetime-local', value: toLocalInput(run.closes_at) }),
       notes: h('textarea', { maxlength: '500' }, run.notes || ''),
@@ -609,6 +740,7 @@
           name: inp.name.value.trim(),
           event_date: inp.event_date.value,
           capacity_wraps: Number(inp.capacity_wraps.value),
+          capacity_portions: inp.capacity_portions.value === '' ? null : Number(inp.capacity_portions.value),
           orders_open_at: inp.orders_open_at.value || null,
           orders_close_at: inp.orders_close_at.value || null,
           notes: inp.notes.value.trim() || null,
@@ -647,6 +779,7 @@
         h('label', { class: 'field' }, 'Name', inp.name),
         h('label', { class: 'field' }, 'Pickup date', inp.event_date),
         h('label', { class: 'field' }, 'Total wraps (capacity)', inp.capacity_wraps),
+        h('label', { class: 'field' }, `Chicken portions you can cook (${run.chicken.booked} sold; Extra Meat uses 2)`, inp.capacity_portions),
         h('label', { class: 'field' }, 'Preorders open at (optional, Brunei time)', inp.orders_open_at),
         h('label', { class: 'field' }, 'Preorders close at (optional)', inp.orders_close_at),
         h('label', { class: 'field' }, 'Private notes', inp.notes),
@@ -672,6 +805,7 @@
       name: h('input', { type: 'text', placeholder: 'e.g. Saturday Run', maxlength: '80' }),
       event_date: h('input', { type: 'date', value: today }),
       capacity: h('input', { type: 'number', min: '0', value: '200' }),
+      chicken: h('input', { type: 'number', min: '0', placeholder: 'same as wraps' }),
       open_at: h('input', { type: 'datetime-local' }),
       close_at: h('input', { type: 'datetime-local' }),
       first: h('input', { type: 'time', value: '14:00' }),
@@ -686,6 +820,7 @@
           name: i.name.value.trim() || `Run ${i.event_date.value}`,
           event_date: i.event_date.value,
           capacity_wraps: Number(i.capacity.value),
+          ...(i.chicken.value === '' ? {} : { capacity_portions: Number(i.chicken.value) }),
           orders_open_at: i.open_at.value || null,
           orders_close_at: i.close_at.value || null,
           status: i.open_now.checked ? 'OPEN' : 'DRAFT',
@@ -705,6 +840,7 @@
       fld('Name', i.name),
       fld('Pickup date', i.event_date),
       fld('Total wraps', i.capacity),
+      fld('Chicken portions (Extra Meat uses 2)', i.chicken),
       fld('Preorders open at (optional)', i.open_at),
       fld('Preorders close at (optional)', i.close_at),
       h('div', { class: 'row wrap-row' }, fld('First pickup', i.first), fld('Last pickup ends', i.last), fld('Minutes per slot', i.interval), fld('Wraps per slot', i.per_slot)),
@@ -720,7 +856,8 @@
   }
   function menuTab() {
     if (!st.menu) return h('p', { class: 'muted' }, 'Loading menu…');
-    const row = (kind, code, label, cents, avail) => {
+    const row = (kind, code, label, cents, avail, grams) => {
+      const g = h('input', { type: 'number', min: '1', max: '2000', placeholder: 'not weighed', value: grams ? String(grams) : '' });
       const price = h('input', { type: 'number', min: '0', step: '0.5', value: (cents / 100).toFixed(2) });
       const patch = (body) =>
         guard(async () => {
@@ -734,15 +871,111 @@
         h('td', {}, label),
         h('td', {}, 'B$ ', price, ' ', h('button', { class: 'btn sm', onclick: () => patch(kind === 'items' ? { price_cents: Math.round(Number(price.value) * 100) } : { price_delta_cents: Math.round(Number(price.value) * 100) }) }, 'Save')),
         h('td', {}, h('button', { class: `btn sm ${avail ? 'ok' : 'danger'}`, onclick: () => patch({ is_available: !avail }) }, avail ? 'Available' : 'Sold out')),
+        kind === 'items' ? h('td', {}, grams === undefined ? '' : [g, ' g ', h('button', { class: 'btn sm', onclick: () => patch({ cooked_grams: g.value === '' ? null : Number(g.value) }) }, 'Save')]) : null,
       );
     };
     return h(
       'section',
       {},
       h('p', { class: 'muted small' }, 'Price changes apply to new orders only. Mark an item “Sold out” to hide it from ordering.'),
-      h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Price'), h('th', {}, ''))), h('tbody', {}, st.menu.menu.map((m) => row('items', m.code, m.name, m.price_cents, m.is_available)))),
+      h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Price'), h('th', {}, ''), h('th', {}, 'Cooked chicken each'))), h('tbody', {}, st.menu.menu.map((m) => row('items', m.code, m.name, m.price_cents, m.is_available, m.wrap_units ? m.cooked_grams : undefined)))),
       h('h3', { style: 'margin-top:1rem' }, 'Options'),
       h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Option'), h('th', {}, 'Extra price'), h('th', {}, ''))), h('tbody', {}, st.menu.modifiers.map((m) => row('modifiers', m.code, m.label, m.price_delta_cents, m.is_available)))),
+    );
+  }
+
+  // ---------- regulars ----------
+  async function loadCustomers() {
+    st.customers = await guard(() => api('GET', '/api/admin/customers'));
+    if (st.tab === 'customers') render();
+  }
+  function customersTab() {
+    if (!st.customers) return h('p', { class: 'muted' }, 'Loading…');
+    const { loyalty: l, customers } = st.customers;
+    return h(
+      'section',
+      {},
+      h(
+        'p',
+        { class: 'muted small' },
+        `Matched by WhatsApp number, most visits first. ${l.enabled ? `Loyalty is on: 1 free after every ${l.every} full-price wraps or bowls that were paid and collected.` : 'Loyalty is off. Switch it on in Settings when you have decided how many wraps earn a free one.'}`,
+      ),
+      h(
+        'table',
+        { class: 't' },
+        h('thead', {}, h('tr', {}, ['Name', 'WhatsApp', 'Runs', 'Wraps', 'Spent', ...(l.enabled ? ['Free to give'] : [])].map((x) => h('th', {}, x)))),
+        h('tbody', {}, customers.map((c) => h('tr', {}, h('td', {}, c.name), h('td', {}, c.phone_display), h('td', {}, c.visits), h('td', {}, c.stamps), h('td', {}, money(c.spent_cents)), l.enabled ? h('td', {}, c.rewards ? h('strong', {}, c.rewards) : `${c.to_next} more`) : null))),
+      ),
+      customers.length ? null : h('p', { class: 'muted center' }, 'No customers yet.'),
+    );
+  }
+
+  // ---------- settings ----------
+  async function loadSettings() {
+    st.settings = await guard(() => api('GET', '/api/admin/settings'));
+    if (st.tab === 'settings') render();
+  }
+  function settingsTab() {
+    if (!st.settings) return h('p', { class: 'muted' }, 'Loading…');
+    const { settings: s, entrance_photo: photo } = st.settings;
+    const save = (body) =>
+      guard(async () => {
+        st.settings = await api('PATCH', '/api/admin/settings', body);
+        toast('Saved');
+        render();
+      });
+    const directions = h('textarea', { maxlength: '300', placeholder: 'e.g. White gate opposite the surau. Park along the road.' }, s.directions);
+    const on = h('input', { type: 'checkbox', checked: s.loyalty.enabled });
+    const every = h('input', { type: 'number', min: '2', max: '100', value: String(s.loyalty.every) });
+    const prep = h('textarea', { maxlength: '5000', rows: '18' }, s.prep_list);
+    const file = h('input', { type: 'file', accept: 'image/*' });
+    const upload = () =>
+      guard(async () => {
+        if (!file.files[0]) throw new Error('Choose a photo first.');
+        const img = await createImageBitmap(file.files[0]);
+        const k = Math.min(1, 1400 / Math.max(img.width, img.height));
+        const cv = h('canvas', { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        // Redrawing the photo also removes the GPS position phones hide inside it.
+        const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.82));
+        const r = await fetch('/api/admin/entrance-photo', { method: 'PUT', headers: { 'X-Requested-With': 'wrapped-admin', 'Content-Type': 'image/jpeg' }, body: blob });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.message);
+        st.settings = j;
+        toast('Photo saved');
+        render();
+      });
+    return h(
+      'section',
+      { class: 'grid2' },
+      h(
+        'div',
+        { class: 'card' },
+        h('h3', {}, 'Finding the house'),
+        h('p', { class: 'muted small' }, 'Shown on the customer’s order page together with the map, only after payment is checked (or for cash orders).'),
+        h('label', { class: 'field' }, 'Directions in one or two lines', directions),
+        h('button', { class: 'btn primary', onclick: () => save({ directions: directions.value }) }, 'Save directions'),
+        h('label', { class: 'field', style: 'margin-top:1rem' }, 'Photo of the entrance', file),
+        photo ? h('img', { class: 'entrance', src: `/admin/entrance-photo?${Date.now()}`, alt: 'Entrance photo' }) : null,
+        h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: upload }, photo ? 'Replace photo' : 'Upload photo'), photo ? h('button', { class: 'btn danger', onclick: () => guard(async () => ((st.settings = await api('DELETE', '/api/admin/entrance-photo')), render())) }, 'Remove') : null),
+      ),
+      h(
+        'div',
+        { class: 'card' },
+        h('h3', {}, 'Loyalty'),
+        h('p', { class: 'muted small' }, 'Counts by phone number, including past runs. Party Sets and free items don’t count because they are already cheaper or free. Staff give the free wrap from the order; it is never automatic.'),
+        h('label', { class: 'toggle' }, on, 'Give regulars a free wrap'),
+        h('label', { class: 'field' }, 'Paid wraps needed for one free', every),
+        h('button', { class: 'btn primary', onclick: () => save({ loyalty: { enabled: on.checked, every: Number(every.value) } }) }, 'Save loyalty'),
+      ),
+      h(
+        'div',
+        { class: 'card' },
+        h('h3', {}, 'Prep checklist'),
+        h('p', { class: 'muted small' }, 'One line for each thing to tick. Start a line with # for a heading.'),
+        prep,
+        h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => save({ prep_list: prep.value }) }, 'Save list'), h('a', { class: 'btn', href: `/admin/prep-list?run=${st.runId || ''}` }, 'Print')),
+      ),
     );
   }
 
@@ -753,7 +986,7 @@
     if (m) openOrder(Number(m[1]));
   });
   setInterval(() => {
-    if (document.hidden || modal || !st.runId || st.tab === 'run' || st.tab === 'menu') return;
+    if (document.hidden || modal || !st.runId || (st.tab !== 'orders' && st.tab !== 'kitchen')) return;
     if (document.activeElement && document.activeElement.classList.contains('search')) return;
     guard(async () => (await loadDash(), render()));
   }, 30000);

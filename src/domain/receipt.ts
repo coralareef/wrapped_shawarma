@@ -30,12 +30,12 @@ export interface ReceiptModel {
   created_label: string;
 }
 
-export function paymentLabel(o: Pick<Order, 'order_status' | 'payment_status' | 'payment_method' | 'total_cents'>, money: (c: number) => string): string {
+export function paymentLabel(o: Pick<Order, 'order_status' | 'payment_status' | 'payment_method' | 'total_cents'> & { paid_method?: Order['paid_method'] }, money: (c: number) => string): string {
   if (o.order_status === 'CANCELLED') return 'CANCELLED';
   if (o.payment_status === 'REFUNDED') return 'REFUNDED';
-  if (o.payment_status === 'PAID') return o.payment_method === 'CASH' ? 'PAID - cash' : 'PAID - transfer';
+  if (o.payment_status === 'PAID') return (o.paid_method ?? o.payment_method) === 'CASH' ? 'PAID - cash' : 'PAID - transfer';
+  if (o.payment_status === 'PROOF_RECEIVED') return `CHECK TRANSFER ${money(o.total_cents)}`;
   if (o.payment_method === 'CASH') return `CASH DUE ${money(o.total_cents)}`;
-  if (o.payment_status === 'PROOF_RECEIVED') return 'TRANSFER - check screenshot';
   return 'UNPAID - transfer';
 }
 
@@ -66,7 +66,7 @@ export function buildReceiptModel(args: {
     lines: args.items.map((i) => ({
       qty: i.quantity,
       name: i.item_name,
-      detail: i.modifiers_label, // already includes the Party Set choice
+      detail: [i.modifiers_label, i.gift_reason ? 'Free' : ''].filter(Boolean).join(', '), // modifiers_label already includes the Party Set choice
       comment: i.comment ?? '',
       total_cents: i.line_total_cents,
     })),

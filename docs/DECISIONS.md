@@ -2,6 +2,30 @@
 
 Dated record of choices that change behaviour. Newest first within each date.
 
+## 2026-12-26 — after Run 2 (minutes: `wrapped-run2-review.md`, how to use it: `run3-workflow.md`)
+
+30. **The order is final at "Place order".** It always was saved then, but the page told people to send a WhatsApp, so a
+    customer thought it had not gone through. WhatsApp is now optional and says so. A retry after a lost connection
+    returns the same order.
+31. **Customers see the pickup code, not the order number.** Codes are unique within a run. Messages start with the code.
+    A name that is unique in the run is enough at the door; same first names are flagged "ask for code".
+32. **Chicken has its own limit**, next to wraps. Extra Meat uses one more portion per wrap or bowl. Meaty does not.
+    New runs start with chicken = wraps; runs that already existed have no chicken limit until the owner sets one.
+    80 g is a working figure for wraps. Rice bowls were never weighed, so the totals say so.
+33. **How they pay ≠ how they paid.** `paid_method` is stored when staff confirm. A screenshot or "I transferred" only
+    gives CHECK TRANSFER. Food given before payment needs a reason and stays listed as owed.
+34. **No cutting.** Online notes asking for it are stopped politely before ordering. Staff can still enter it by hand.
+35. **Notes are read by a person.** Food with a free-text note stays out of the kitchen batches until staff confirm it,
+    splitting the line if needed (5 → 4 + 1 no pickles). Price and paid extras cannot change there.
+36. **Two orders from one person are never combined automatically.** Staff get a one-tap "Combine" only for the same
+    phone, run, pickup time and payment state, before cooking. Otherwise both codes show "also has".
+37. **Loyalty is off until the owner turns it on.** Counted from past paid and collected orders by phone number; Party
+    Sets and free items don't count; staff give the free wrap, never the system.
+38. **Staff name is a label** typed once per device for the history. It is not a login.
+39. **Not built:** Sauce Banjir surcharge (no price was agreed; it has a price field in Menu, but any price would make it
+    a paid extra and block it on Party Sets), sauce dose and raw-chicken conversion (nothing measured yet), automatic
+    expiry (owner's decision of 2026-12-07 stands), changing a customer's private link, public queue TV, arrival scanner.
+
 ## 2026-12-07 — owner answers, tablet till, receipt printing, new brand
 
 **Owner answers:** WhatsApp **7500246 is correct**. Party Sets: **block paid extras** (kept). Unpaid transfer orders

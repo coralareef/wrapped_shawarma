@@ -60,3 +60,14 @@ export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.header('X-Robots-Tag', 'noindex');
   await next();
 };
+
+/** The name typed on this device, for the order history. A label, not a login: everyone shares one password. */
+export function staffName(c: { req: { header: (name: string) => string | undefined } }): string | null {
+  const v = c.req.header('x-staff-name');
+  if (!v) return null;
+  try {
+    return decodeURIComponent(v).replace(/[\u0000-\u001f]/g, '').trim().slice(0, 30) || null;
+  } catch {
+    return null;
+  }
+}

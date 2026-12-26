@@ -182,7 +182,7 @@ describe('admin workflow over HTTP', () => {
     expect(detail.order.payment_status).toBe('PAID');
     expect(detail.whatsapp.url).toMatch(/^https:\/\/wa\.me\/6738000004\?text=/);
     expect(detail.whatsapp.text).toContain(detail.order.pickup_code);
-    expect(detail.whatsapp.text).toContain('SECRET-EXACT-ADDRESS');
+    expect(detail.whatsapp.text).toContain('https://maps.example/secret-pin');
     const page = await (await req(`/o/${token}`)).text();
     expect(page).toContain(detail.order.pickup_code);
     expect(page).toContain('SECRET-EXACT-ADDRESS');

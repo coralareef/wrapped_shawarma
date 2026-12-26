@@ -3,8 +3,11 @@ import { html, raw } from 'hono/html';
 import type { AppEnv, Env } from '../env';
 import { loadMenu } from '../db/menu';
 import { addPaymentProof, createOrder, getOrderByToken, getOrderItems, pickupReleased } from '../db/orders';
-import { getSlots, getStorefrontRun, runAvailability } from '../db/runs';
+import { customerByPhone } from '../db/customers';
+import { getSlots, getStorefrontRun, runAvailability, wrapsLeft } from '../db/runs';
+import { loadSettings } from '../db/settings';
 import { customerToBusinessText, waLink } from '../domain/messages';
+import { CUT_MESSAGE, CUT_PATTERNS, NO_CUT_PATTERN } from '../domain/notes';
 import { normalizePhone, displayPhone } from '../domain/phone';
 import { formatBnd } from '../domain/pricing';
 import { DomainError, type Order, type Run, type Slot } from '../domain/types';
@@ -55,7 +58,8 @@ export function runView(run: Run, now = new Date()) {
     status: run.status,
     capacity: run.capacity_wraps,
     booked: run.booked_wraps,
-    left: Math.max(run.capacity_wraps - run.booked_wraps, 0),
+    left: wrapsLeft(run),
+    chicken: { capacity: run.capacity_portions, booked: run.booked_portions, left: run.capacity_portions === null ? null : Math.max(run.capacity_portions - run.booked_portions, 0) },
     opens_at: run.orders_open_at,
     opens_at_label: formatDateTime(run.orders_open_at),
     closes_at: run.orders_close_at,
@@ -69,7 +73,7 @@ async function storefrontData(env: Env) {
   const { menu, modifiers } = await loadMenu(env.DB);
   const slots = run ? (await getSlots(env.DB, run.id)).filter((s) => s.is_active && s.kind !== 'WALK_IN').map(slotView) : [];
   return {
-    run: run ? runView(run) : null,
+    run: run ? { ...runView(run), chicken: undefined } : null,
     slots,
     menu: menu.map((m) => ({
       code: m.code,
@@ -116,7 +120,7 @@ publicRoutes.get('/', async (c) => {
   <noscript><p class="notice">Please enable JavaScript to order, or message us on WhatsApp.</p></noscript>
   <div id="shop-root"></div>
 </div>
-${jsonData('shop-data', { mode: 'shop', ...data, config, submit_url: '/api/public/orders' })}`,
+${jsonData('shop-data', { mode: 'shop', ...data, config, submit_url: '/api/public/orders', cut: { patterns: CUT_PATTERNS, except: NO_CUT_PATTERN, message: CUT_MESSAGE } })}`,
       scripts: ['/shop.js'],
     }),
   );
@@ -178,8 +182,8 @@ function paymentLabel(o: Order): { text: string; tone: string } {
   if (o.order_status === 'CANCELLED') return { text: 'Cancelled', tone: 'muted' };
   if (o.payment_status === 'PAID') return { text: 'Paid ✓', tone: 'ok' };
   if (o.payment_status === 'REFUNDED') return { text: 'Refunded', tone: 'muted' };
-  if (o.payment_method === 'CASH') return { text: 'Cash on pickup', tone: 'info' };
   if (o.payment_status === 'PROOF_RECEIVED') return { text: 'Checking your payment', tone: 'warn' };
+  if (o.payment_method === 'CASH') return { text: 'Cash on pickup', tone: 'info' };
   return { text: 'Awaiting bank transfer', tone: 'alert' };
 }
 
@@ -192,82 +196,42 @@ publicRoutes.get('/o/:token', async (c) => {
   if (!TOKEN_RE.test(token)) return c.notFound();
   const order = await getOrderByToken(c.env.DB, token);
   if (!order) return c.notFound();
-  const [items, slot, run] = await Promise.all([
+  if (order.merged_into) {
+    // Staff combined this order with the same person's other one: open that.
+    const kept = await c.env.DB.prepare('SELECT public_token FROM orders WHERE id = ?').bind(order.merged_into).first<{ public_token: string }>();
+    if (kept) return c.redirect(`/o/${kept.public_token}`, 302);
+  }
+  const [items, slot, run, settings, photo] = await Promise.all([
     getOrderItems(c.env.DB, order.id),
     c.env.DB.prepare('SELECT label, kind FROM run_slots WHERE id = ?').bind(order.slot_id).first<{ label: string; kind: string }>(),
     c.env.DB.prepare('SELECT event_date, name FROM runs WHERE id = ?').bind(order.run_id).first<{ event_date: string; name: string }>(),
+    loadSettings(c.env.DB),
+    c.env.DB.prepare("SELECT updated_at FROM site_images WHERE key = 'entrance'").first<{ updated_at: string }>(),
   ]);
   const origin = new URL(c.req.url).origin;
   const orderUrl = `${origin}/o/${order.public_token}`;
   const cfg = publicConfig(c.env);
   const eventDateLabel = formatEventDate(run?.event_date ?? '');
+  const walkIn = slot?.kind === 'WALK_IN';
+  const released = pickupReleased(order) && !walkIn;
   const waToBusiness = cfg.business_whatsapp
     ? waLink(
         cfg.business_whatsapp,
-        customerToBusinessText({ order, items, slotLabel: slot?.label ?? '', eventDateLabel, orderUrl }),
+        customerToBusinessText({ order, items, slotLabel: slot?.label ?? '', eventDateLabel, orderUrl, pickupCode: released ? order.pickup_code : null }),
       )
     : null;
-  const walkIn = slot?.kind === 'WALK_IN';
-  const released = pickupReleased(order) && !walkIn;
   const pay = paymentLabel(order);
   const isNew = c.req.query('new') === '1';
   const uploadError = UPLOAD_ERRORS[c.req.query('upload_error') ?? ''] ?? null;
-  const needsTransfer =
-    order.payment_method === 'BANK_TRANSFER' &&
-    (order.payment_status === 'UNPAID' || order.payment_status === 'PROOF_RECEIVED') &&
-    order.order_status !== 'CANCELLED';
+  const canUpload =
+    (order.payment_status === 'UNPAID' || order.payment_status === 'PROOF_RECEIVED') && (order.order_status === 'PLACED' || order.order_status === 'READY');
+  const needsTransfer = canUpload && order.payment_method === 'BANK_TRANSFER';
+  const waiting = order.order_status === 'PLACED' || order.order_status === 'READY';
+  // Stamps only on a settled order, so typing someone else's number at checkout reveals nothing.
+  const regular =
+    settings.loyalty.enabled && order.payment_status === 'PAID' && order.customer_phone ? await customerByPhone(c.env.DB, order.customer_phone, settings.loyalty) : null;
 
-  c.header('Cache-Control', 'no-store');
-  return c.html(
-    page({
-      title: `${order.order_no} — Wrapped`,
-      noindex: true,
-      scripts: ['/order.js'],
-      body: html`<div class="shop order-page">
-  <header class="brand-bar"><a href="/" class="brand-link">${CAT_LOGO}<div><div class="brand-name">Wrapped</div><div class="brand-tag">@${cfg.instagram}</div></div></a></header>
-  <main class="wrap">
-    ${isNew
-      ? html`<section class="card success">
-      <h2>Order placed! 🎉</h2>
-      <p>Save this page — it's your order receipt and where you'll get your pickup code.</p>
-      ${waToBusiness ? html`<a class="btn wa big" href="${waToBusiness}" target="_blank" rel="noopener noreferrer">Send order to Wrapped on WhatsApp</a>` : ''}
-    </section>`
-      : ''}
-
-    <section class="card">
-      <div class="row between wrap-row"><div><div class="muted small">Order</div><h1 class="order-no">${order.order_no}</h1></div>
-      <span class="pill ${pay.tone}" id="pay-pill">${pay.text}</span></div>
-      <p class="status-line"><strong>${walkIn && order.order_status === 'COLLECTED' ? 'Bought at the Wrapped counter — thank you!' : orderStatusLabel(order)}</strong></p>
-      <dl class="kv">
-        ${walkIn
-          ? html`<dt>Date</dt><dd>${formatDateTime(order.created_at)}</dd>`
-          : html`<dt>Pickup</dt><dd>${eventDateLabel}, ${slot?.label ?? ''}</dd>`}
-        <dt>Name</dt><dd>${order.customer_name}</dd>
-        ${order.collector_type !== 'SELF'
-          ? html`<dt>Collector</dt><dd>${order.collector_name} (${order.collector_type === 'DRIVER' ? 'driver' : 'friend'})${
-              order.collector_phone ? `, ${displayPhone(order.collector_phone)}` : ''
-            }</dd>`
-          : ''}
-      </dl>
-    </section>
-
-    ${released
-      ? html`<section class="card pickup">
-      <div class="muted small">Pickup code — show this when collecting</div>
-      <div class="pickup-code">${order.pickup_code}</div>
-      <p><strong>${c.env.PICKUP_LOCATION_TEXT ?? ''}</strong></p>
-      ${c.env.PICKUP_MAPS_URL ? html`<a class="btn ghost" href="${c.env.PICKUP_MAPS_URL}" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>` : ''}
-      ${order.payment_method === 'CASH' && order.payment_status !== 'PAID' ? html`<p class="notice">Please bring <strong>${formatBnd(order.total_cents)}</strong> in cash.</p>` : ''}
-    </section>`
-      : ''}
-
-    ${needsTransfer
-      ? html`<section class="card pay">
-      <h2>${order.payment_status === 'PROOF_RECEIVED' ? 'Payment screenshot received' : 'Pay by bank transfer'}</h2>
-      ${order.payment_status === 'PROOF_RECEIVED'
-        ? html`<p>Thanks! We're checking it. You'll get your pickup code here and on WhatsApp once it's verified. Uploaded the wrong one? Upload again below.</p>`
-        : html`<p>Transfer <strong>${formatBnd(order.total_cents)}</strong> and use <strong>${order.order_no}</strong> as the reference.</p>`}
-      <div class="bank">${c.env.BANK_ACCOUNT_DETAILS ?? 'Bank details will be sent on WhatsApp.'}</div>
+  const uploadForm = html`<div class="bank">${c.env.BANK_ACCOUNT_DETAILS ?? 'Message us on WhatsApp for our bank details.'}</div>
       <form id="proof-form" method="post" action="/o/${order.public_token}/proof" enctype="multipart/form-data">
         <label class="upload">
           <input type="file" name="file" accept="image/*" id="proof-input" required>
@@ -276,9 +240,70 @@ publicRoutes.get('/o/:token', async (c) => {
         <img id="proof-preview" alt="" hidden>
         <button class="btn primary" type="submit" id="proof-submit">Send screenshot</button>
         <p class="error" id="proof-error" ${uploadError ? '' : raw('hidden')}>${uploadError ?? ''}</p>
-      </form>
+      </form>`;
+
+  c.header('Cache-Control', 'no-store');
+  return c.html(
+    page({
+      title: released ? `Pickup code ${order.pickup_code} — Wrapped` : 'Your order — Wrapped',
+      noindex: true,
+      scripts: ['/order.js'],
+      body: html`<div class="shop order-page">
+  <header class="brand-bar"><a href="/" class="brand-link">${CAT_LOGO}<div><div class="brand-name">Wrapped</div><div class="brand-tag">@${cfg.instagram}</div></div></a></header>
+  <main class="wrap">
+    ${isNew && waiting
+      ? html`<section class="card success" id="order-saved">
+      <h2>${needsTransfer ? 'Order saved! One more step: pay' : 'You’re all set! 🎉'}</h2>
+      <p>${needsTransfer
+        ? html`We have your order. Pay <strong>${formatBnd(order.total_cents)}</strong> below to get your pickup code.`
+        : 'We have your order. You don’t need to send us anything.'} Keep this page: it’s your receipt.</p>
     </section>`
       : ''}
+
+    ${released && waiting
+      ? html`<section class="card pickup">
+      <div class="muted small">Show this code when you collect</div>
+      <div class="pickup-code">${order.pickup_code}</div>
+      <p><strong>${order.customer_name}</strong> · ${eventDateLabel}, ${slot?.label ?? ''}</p>
+      <p><strong>${c.env.PICKUP_LOCATION_TEXT ?? ''}</strong>${settings.directions ? html`<br>${settings.directions}` : ''}</p>
+      ${photo ? html`<img class="entrance" src="/o/${order.public_token}/entrance?v=${encodeURIComponent(photo.updated_at)}" alt="The entrance to look for">` : ''}
+      ${c.env.PICKUP_MAPS_URL ? html`<a class="btn ghost" href="${c.env.PICKUP_MAPS_URL}" target="_blank" rel="noopener noreferrer">📍 Open in Google Maps</a>` : ''}
+      ${order.payment_method === 'CASH' && order.payment_status === 'UNPAID' ? html`<p class="notice">Please bring <strong>${formatBnd(order.total_cents)}</strong> in cash.</p>` : ''}
+      <p class="muted small">Running late is okay. Please don’t come before your time: we make your food for it.</p>
+    </section>`
+      : ''}
+
+    <section class="card">
+      <div class="row between wrap-row"><h1 class="order-name">${order.customer_name}</h1>
+      <span class="pill ${pay.tone}" id="pay-pill">${pay.text}</span></div>
+      <p class="status-line"><strong>${walkIn && order.order_status === 'COLLECTED' ? 'Bought at the Wrapped counter — thank you!' : orderStatusLabel(order)}</strong></p>
+      <dl class="kv">
+        ${walkIn
+          ? html`<dt>Date</dt><dd>${formatDateTime(order.created_at)}</dd>`
+          : html`<dt>Pickup</dt><dd>${eventDateLabel}, ${slot?.label ?? ''}</dd>`}
+        ${order.collector_type !== 'SELF'
+          ? html`<dt>Collector</dt><dd>${order.collector_name} (${order.collector_type === 'DRIVER' ? 'driver' : 'friend'})${
+              order.collector_phone ? `, ${displayPhone(order.collector_phone)}` : ''
+            }</dd>`
+          : ''}
+      </dl>
+    </section>
+
+    ${needsTransfer
+      ? html`<section class="card pay">
+      <h2>${order.payment_status === 'PROOF_RECEIVED' ? 'Payment screenshot received' : 'Pay by bank transfer'}</h2>
+      ${order.payment_status === 'PROOF_RECEIVED'
+        ? html`<p>Thanks! We're checking it. You'll get your pickup code here and on WhatsApp once it's verified. Uploaded the wrong one? Upload again below.</p>`
+        : html`<p>Transfer <strong>${formatBnd(order.total_cents)}</strong> with your name, <strong>${order.customer_name}</strong>, as the reference.</p>`}
+      ${uploadForm}
+    </section>`
+      : canUpload
+        ? html`<details class="box" ${order.payment_status === 'PROOF_RECEIVED' || uploadError ? raw('open') : ''}>
+      <summary>${order.payment_status === 'PROOF_RECEIVED' ? 'Screenshot received. We’re checking it' : 'Paying by transfer instead of cash?'}</summary>
+      <p>Transfer <strong>${formatBnd(order.total_cents)}</strong>, then upload the screenshot here so we know it’s paid.</p>
+      ${uploadForm}
+    </details>`
+        : ''}
 
     <section class="card">
       <h2>Your order</h2>
@@ -286,7 +311,7 @@ publicRoutes.get('/o/:token', async (c) => {
         ${items.map(
           (i) => html`<li><div><strong>${i.quantity}× ${i.item_name}</strong>${i.modifiers_label ? html`<div class="mods">${i.modifiers_label}</div>` : ''}${
             i.comment ? html`<div class="note">“${i.comment}”</div>` : ''
-          }</div><div>${formatBnd(i.line_total_cents)}</div></li>`,
+          }</div><div>${i.gift_reason ? 'Free 🎁' : formatBnd(i.line_total_cents)}</div></li>`,
         )}
       </ul>
       <div class="row between total"><span>Total</span><strong>${formatBnd(order.total_cents)}</strong></div>
@@ -297,8 +322,16 @@ publicRoutes.get('/o/:token', async (c) => {
       ${order.customer_note ? html`<p class="note">Note: ${order.customer_note}</p>` : ''}
     </section>
 
-    ${waToBusiness && !isNew
-      ? html`<a class="btn wa" href="${waToBusiness}" target="_blank" rel="noopener noreferrer">Message Wrapped on WhatsApp</a>`
+    ${regular
+      ? html`<section class="card" id="loyalty"><h2>🐈‍⬛ Regulars</h2><p>${
+          regular.rewards > 0
+            ? `You have ${regular.rewards} free Classic waiting. Tell us when you collect!`
+            : `${regular.to_next} more wrap${regular.to_next === 1 ? '' : 's'} until a free Classic. Wraps count once collected; Party Sets don’t.`
+        }</p></section>`
+      : ''}
+
+    ${waToBusiness
+      ? html`<a class="btn ghost block" id="wa-optional" href="${waToBusiness}" target="_blank" rel="noopener noreferrer">Question? Message us on WhatsApp</a>`
       : ''}
     <p class="muted small center">Placed ${formatDateTime(order.created_at)}</p>
   </main>
@@ -307,6 +340,28 @@ ${jsonData('order-data', { token: order.public_token, payment_status: order.paym
     }),
   );
 });
+
+/** The entrance photo shows a private house, so it follows the same rule as the pickup code. */
+publicRoutes.get('/o/:token/entrance', async (c) => {
+  const token = c.req.param('token');
+  const order = TOKEN_RE.test(token) ? await getOrderByToken(c.env.DB, token) : null;
+  if (!order || !pickupReleased(order)) return c.notFound();
+  return imageResponse(await c.env.DB.prepare("SELECT content_type, data FROM site_images WHERE key = 'entrance'").first());
+});
+
+export function imageResponse(row: { content_type: string; data: ArrayBuffer | number[] } | null): Response {
+  if (!row) return new Response('Not found', { status: 404 });
+  const data = row.data instanceof ArrayBuffer ? row.data : new Uint8Array(row.data).buffer;
+  return new Response(data, {
+    headers: {
+      'Content-Type': ['image/jpeg', 'image/png', 'image/webp'].includes(row.content_type) ? row.content_type : 'application/octet-stream',
+      'Cache-Control': 'private, max-age=3600',
+      'Content-Disposition': 'inline',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+    },
+  });
+}
 
 publicRoutes.get('/api/public/orders/:token', async (c) => {
   const token = c.req.param('token');
@@ -322,7 +377,7 @@ publicRoutes.get('/api/public/orders/:token', async (c) => {
   });
 });
 
-async function readProof(c: Context<AppEnv>): Promise<{ bytes: ArrayBuffer; type: string }> {
+export async function readProof(c: Context<AppEnv>): Promise<{ bytes: ArrayBuffer; type: string }> {
   const ct = c.req.header('content-type') ?? '';
   const len = Number(c.req.header('content-length') ?? '0');
   if (len > MAX_PROOF_BYTES + 10_000) throw new DomainError('TOO_LARGE', 'That image is too large. Please upload a screenshot under 2 MB.', 413);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DomainError } from '../domain/types';
 
 const trimmed = (max: number) => z.string().trim().max(max);
 
@@ -8,6 +9,8 @@ export const cartLineSchema = z.object({
   modifiers: z.array(z.string().max(40)).max(10).optional(),
   party_config: z.enum(['CLASSIC', 'MEATY', 'MIXED']).nullable().optional(),
   comment: trimmed(200).nullable().optional(),
+  /** Free item. Refused for web orders by the order engine. */
+  gift: z.enum(['COMPLIMENTARY', 'LOYALTY']).nullable().optional(),
 });
 
 export const orderBodySchema = z.object({
@@ -36,4 +39,16 @@ export function zodMessage(err: z.ZodError): string {
   if (!issue) return 'Invalid request.';
   if (issue.message && !issue.message.startsWith('Invalid') && !issue.message.startsWith('Too')) return issue.message;
   return `Invalid ${issue.path.join('.') || 'request'}.`;
+}
+
+export async function parseJson<T extends z.ZodTypeAny>(c: { req: { json: () => Promise<unknown> } }, schema: T): Promise<z.infer<T>> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    throw new DomainError('BAD_JSON', 'Invalid request body.');
+  }
+  const r = schema.safeParse(body);
+  if (!r.success) throw new DomainError('VALIDATION', zodMessage(r.error));
+  return r.data;
 }

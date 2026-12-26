@@ -2,12 +2,16 @@ import { priceCart, type CartLineInput } from '../domain/pricing';
 import {
   DomainError,
   type CollectorType,
+  type GiftReason,
   type Order,
   type OrderItem,
   type PaymentMethod,
 } from '../domain/types';
+import { rewardsLeftSql } from './customers';
 import { loadMenu } from './menu';
 import { getRun, runAvailability } from './runs';
+import { loadSettings } from './settings';
+import { CUT_MESSAGE, asksForCut } from '../domain/notes';
 
 export const MAX_OPEN_UNPAID_ORDERS_PER_PHONE = 3;
 export const MAX_PROOFS_PER_ORDER = 5;
@@ -35,6 +39,8 @@ export interface CreateOrderOptions {
   markPaid?: boolean;
   /** Admin only (till sale): the customer takes the food now. Requires markPaid. */
   collectNow?: boolean;
+  /** Name typed on the staff device, for the history. */
+  staff?: string | null;
   now?: Date;
 }
 
@@ -46,10 +52,11 @@ function randomToken(bytes = 18): string {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function randomPickupCode(): string {
-  const buf = new Uint32Array(1);
+/** Random candidates; the insert takes the first one not used in the run yet, so a code is unique per run. */
+function pickupCodeCandidates(n = 60): string[] {
+  const buf = new Uint32Array(n);
   crypto.getRandomValues(buf);
-  return String(buf[0] % 10000).padStart(4, '0');
+  return [...buf].map((v) => String(v % 10000).padStart(4, '0'));
 }
 
 const isCheckFailure = (e: unknown) => /CHECK constraint failed/i.test(String((e as Error)?.message ?? e));
@@ -76,10 +83,11 @@ export async function logEvent(
   actor: 'customer' | 'admin' | 'system',
   action: string,
   detail?: string | null,
+  staff?: string | null,
 ) {
   await db
-    .prepare('INSERT INTO order_events (order_id, actor, action, detail) VALUES (?, ?, ?, ?)')
-    .bind(orderId, actor, action, detail ?? null)
+    .prepare('INSERT INTO order_events (order_id, actor, action, detail, staff) VALUES (?, ?, ?, ?, ?)')
+    .bind(orderId, actor, action, detail ?? null, staff ?? null)
     .run();
 }
 
@@ -122,7 +130,15 @@ export async function createOrder(
   if (!slot.is_active && !isAdmin) throw new DomainError('SLOT_UNAVAILABLE', 'That pickup time is no longer available.', 409);
 
   const { menu, modifiers } = await loadMenu(db);
-  const cart = priceCart(input.items, menu, modifiers);
+  const cart = priceCart(input.items, menu, modifiers, { allowGifts: isAdmin });
+  if (!isAdmin && [input.customer_note, ...input.items.map((i) => i.comment)].some(asksForCut)) {
+    throw new DomainError('CUT_REQUEST', CUT_MESSAGE);
+  }
+  const freeWraps = cart.lines.filter((l) => l.gift_reason === 'LOYALTY').reduce((n, l) => n + l.quantity, 0);
+  const loyalty = freeWraps > 0 ? (await loadSettings(db)).loyalty : null;
+  if (loyalty && !loyalty.enabled) throw new DomainError('LOYALTY_OFF', 'Loyalty rewards are switched off.', 409);
+  // Checked again inside the transaction, so two devices can't both give away the last reward.
+  const rewardOk = loyalty ? `${rewardsLeftSql('?6', loyalty.every)} >= ?7` : '?6 = ?6 AND ?7 = ?7';
 
   if (!isAdmin) {
     const open = await db
@@ -145,15 +161,18 @@ export async function createOrder(
   if (cart.total_wraps > runLeft) {
     throw new DomainError('SOLD_OUT', runLeft > 0 ? `Only ${runLeft} wraps left in this run.` : 'Sorry, this run is sold out!', 409);
   }
+  if (run.capacity_portions !== null && cart.total_portions > run.capacity_portions - run.booked_portions) {
+    throw noChicken(run.capacity_portions - run.booked_portions, cart.total_portions);
+  }
   const slotLeft = slot.capacity_wraps - slot.booked_wraps;
   if (cart.total_wraps > slotLeft) {
     throw new DomainError('SLOT_FULL', `The ${slot.label} slot only has ${Math.max(slotLeft, 0)} wraps left. Please pick another time.`, 409);
   }
 
   const token = randomToken();
-  const pickupCode = randomPickupCode();
+  const codes = JSON.stringify(pickupCodeCandidates());
   const nowIso = now.toISOString();
-  const markPaid = isAdmin && !!opts.markPaid;
+  const markPaid = isAdmin && (!!opts.markPaid || cart.total_cents === 0); // nothing to pay on an all-free order
   const collectNow = markPaid && !!opts.collectNow;
   if (input.cash_tendered_cents != null && input.cash_tendered_cents < cart.total_cents) {
     throw new DomainError('CASH_SHORT', 'Cash given is less than the total.');
@@ -168,12 +187,13 @@ export async function createOrder(
     db
       .prepare(
         `UPDATE runs SET
-           booked_wraps = booked_wraps + CASE WHEN status = 'OPEN' OR (?1 = 1 AND status = 'CLOSED') THEN ?2 ELSE capacity_wraps + 1 END,
+           booked_wraps = booked_wraps + CASE WHEN (status = 'OPEN' OR (?1 = 1 AND status = 'CLOSED')) AND ${rewardOk} THEN ?2 ELSE capacity_wraps + 1 END,
+           booked_portions = booked_portions + ?5,
            last_order_seq = last_order_seq + 1,
            updated_at = ?3
          WHERE id = ?4`,
       )
-      .bind(allowClosed, w, nowIso, input.run_id),
+      .bind(allowClosed, w, nowIso, input.run_id, cart.total_portions, input.customer_phone, freeWraps),
     db
       .prepare(
         `UPDATE run_slots SET
@@ -187,13 +207,15 @@ export async function createOrder(
            order_no, public_token, client_ref, run_id, slot_id, source, customer_name, customer_phone,
            total_wraps, total_cents, payment_method, payment_status, paid_at, order_status,
            collector_type, collector_name, collector_phone, pickup_code, bag_count, customer_note,
-           created_at, updated_at, collected_at, cash_tendered_cents)
+           created_at, updated_at, collected_at, cash_tendered_cents, chicken_portions, paid_method)
          SELECT 'WR-' || replace(event_date, '-', '') ||
            CASE WHEN ?23 = 1 THEN '-R' || id
                 WHEN (SELECT COUNT(*) FROM runs r2 WHERE r2.event_date = runs.event_date AND r2.id < runs.id) = 0 THEN ''
                 ELSE char(65 + (SELECT COUNT(*) FROM runs r2 WHERE r2.event_date = runs.event_date AND r2.id < runs.id))
            END || '-' || printf('%03d', last_order_seq),
-           ?1, ?2, id, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?20, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18, ?21, ?22
+           ?1, ?2, id, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?20, ?12, ?13, ?14,
+           (SELECT c.value FROM json_each(?15) c WHERE c.value NOT IN (SELECT pickup_code FROM orders WHERE run_id = runs.id) LIMIT 1),
+           ?16, ?17, ?18, ?18, ?21, ?22, ?24, ?25
          FROM runs WHERE id = ?19`,
       )
       .bind(
@@ -211,7 +233,7 @@ export async function createOrder(
         input.collector_type,
         input.collector_type === 'SELF' ? null : input.collector_name ?? null,
         input.collector_type === 'SELF' ? null : input.collector_phone ?? null,
-        pickupCode,
+        codes,
         input.bag_count ?? 1,
         input.customer_note ?? null,
         nowIso,
@@ -220,13 +242,16 @@ export async function createOrder(
         collectNow ? nowIso : null,
         input.cash_tendered_cents ?? null,
         fallbackNo ? 1 : 0,
+        cart.total_portions,
+        markPaid && cart.total_cents > 0 ? input.payment_method : null,
       ),
     ...cart.lines.map((l, i) =>
       db
         .prepare(
           `INSERT INTO order_items (order_id, item_code, item_name, category, quantity, unit_price_cents,
-             wrap_units_each, party_config, modifiers_json, modifiers_label, comment, line_total_cents, sort_order)
-           SELECT id, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 FROM orders WHERE public_token = ?13`,
+             wrap_units_each, party_config, modifiers_json, modifiers_label, comment, line_total_cents, sort_order,
+             portions_each, gift_reason)
+           SELECT id, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?14, ?15 FROM orders WHERE public_token = ?13`,
         )
         .bind(
           l.item_code,
@@ -242,18 +267,21 @@ export async function createOrder(
           l.line_total_cents,
           i,
           token,
+          l.portions_each,
+          l.gift_reason,
         ),
     ),
     db
       .prepare(
-        `INSERT INTO order_events (order_id, actor, action, detail, created_at)
-         SELECT id, ?1, 'created', ?2, ?3 FROM orders WHERE public_token = ?4`,
+        `INSERT INTO order_events (order_id, actor, action, detail, created_at, staff)
+         SELECT id, ?1, 'created', ?2, ?3, ?5 FROM orders WHERE public_token = ?4`,
       )
       .bind(
         isAdmin ? 'admin' : 'customer',
         `${opts.source} order, ${w} wraps${markPaid ? ', recorded as paid' : ''}${collectNow ? ', collected at the counter' : ''}`,
         nowIso,
         token,
+        opts.staff ?? null,
       ),
   ];
 
@@ -282,10 +310,14 @@ export async function createOrder(
         const left = fresh.capacity_wraps - fresh.booked_wraps;
         throw new DomainError('SOLD_OUT', left > 0 ? `Only ${left} wraps left in this run.` : 'Sorry, this run is sold out!', 409);
       }
-      if (freshSlot) {
+      if (fresh && fresh.capacity_portions !== null && fresh.booked_portions + cart.total_portions > fresh.capacity_portions) {
+        throw noChicken(fresh.capacity_portions - fresh.booked_portions, cart.total_portions);
+      }
+      if (freshSlot && freshSlot.booked_wraps + w > freshSlot.capacity_wraps) {
         const left = Math.max(freshSlot.capacity_wraps - freshSlot.booked_wraps, 0);
         throw new DomainError('SLOT_FULL', `The ${freshSlot.label} slot only has ${left} wraps left. Please pick another time.`, 409);
       }
+      if (freeWraps > 0) throw new DomainError('NO_REWARD', 'This customer has no free wrap to claim.', 409);
       throw new DomainError('CAPACITY', 'Not enough capacity for this order.', 409);
     }
     throw e;
@@ -296,15 +328,28 @@ export async function createOrder(
   return { order, duplicate: false };
 }
 
+function noChicken(left: number, wanted: number): DomainError {
+  return new DomainError(
+    'NO_CHICKEN',
+    left > 0
+      ? `Only ${left} portions of chicken left and this order needs ${wanted} (Extra Meat uses one more each).`
+      : 'Sorry, we’re out of chicken for this run!',
+    409,
+  );
+}
+
 /** Pickup code and exact location are only revealed once payment is settled (or for cash orders). */
 export function pickupReleased(o: Pick<Order, 'order_status' | 'payment_status' | 'payment_method'>): boolean {
   if (o.order_status === 'CANCELLED') return false;
   return o.payment_status === 'PAID' || o.payment_method === 'CASH';
 }
 
-const PROOF_OK_STATE = `order_status IN ('PLACED','READY') AND payment_method = 'BANK_TRANSFER' AND payment_status IN ('UNPAID','PROOF_RECEIVED')`;
+const PROOF_OK_STATE = `order_status IN ('PLACED','READY') AND payment_status IN ('UNPAID','PROOF_RECEIVED')`;
 
-/** Customer uploads a transfer screenshot. Sets PROOF_RECEIVED only; a human must verify. */
+/**
+ * Customer uploads a transfer screenshot. Sets PROOF_RECEIVED only; a human must verify.
+ * Cash customers may do this too: in Run 2 several chose cash, then transferred before coming.
+ */
 export async function addPaymentProof(
   db: D1Database,
   token: string,
@@ -314,7 +359,6 @@ export async function addPaymentProof(
 ): Promise<Order> {
   const order = await getOrderByToken(db, token);
   if (!order) throw new DomainError('ORDER_NOT_FOUND', 'Order not found.', 404);
-  if (order.payment_method !== 'BANK_TRANSFER') throw new DomainError('NOT_TRANSFER', 'This order is paid in cash at pickup.', 409);
   if (order.order_status === 'CANCELLED') throw new DomainError('CANCELLED', 'This order was cancelled.', 409);
   if (order.payment_status === 'PAID') throw new DomainError('ALREADY_PAID', 'Payment for this order is already verified.', 409);
   const count = await db.prepare('SELECT COUNT(*) AS n FROM payment_proofs WHERE order_id = ?').bind(order.id).first<{ n: number }>();
@@ -345,22 +389,28 @@ export async function addPaymentProof(
 
 export type AdminAction =
   | 'mark_paid'
+  | 'pay_and_collect'
+  | 'claim_transfer'
   | 'reject_proof'
   | 'mark_unpaid'
   | 'mark_ready'
   | 'undo_ready'
   | 'mark_collected'
+  | 'collect_unpaid'
   | 'undo_collected'
   | 'cancel'
   | 'mark_refunded';
 
 export const ADMIN_ACTIONS: AdminAction[] = [
   'mark_paid',
+  'pay_and_collect',
+  'claim_transfer',
   'reject_proof',
   'mark_unpaid',
   'mark_ready',
   'undo_ready',
   'mark_collected',
+  'collect_unpaid',
   'undo_collected',
   'cancel',
   'mark_refunded',
@@ -377,21 +427,38 @@ export async function applyAdminAction(
   action: AdminAction,
   reason: string | null = null,
   now: Date = new Date(),
+  extra: { method?: PaymentMethod | null; staff?: string | null } = {},
 ): Promise<Order> {
   const t = now.toISOString();
+  const staff = extra.staff ?? null;
+  // How the money came in. Not told? A claimed or screenshotted payment is a transfer, otherwise what they chose.
+  const method = extra.method ? `'${extra.method === 'CASH' ? 'CASH' : 'BANK_TRANSFER'}'` : "CASE WHEN payment_status = 'PROOF_RECEIVED' THEN 'BANK_TRANSFER' ELSE payment_method END";
   const sql: Record<Exclude<AdminAction, 'cancel'>, { set: string; where: string; error: string }> = {
     mark_paid: {
-      set: "payment_status = 'PAID', paid_at = ?1",
-      where: "order_status IN ('PLACED','READY') AND payment_status IN ('UNPAID','PROOF_RECEIVED')",
+      set: `paid_method = ${method}, payment_status = 'PAID', paid_at = ?1`,
+      // COLLECTED is included for food that was handed over first and paid for later.
+      where: "order_status IN ('PLACED','READY','COLLECTED') AND payment_status IN ('UNPAID','PROOF_RECEIVED')",
       error: 'Only unpaid orders can be marked paid.',
+    },
+    /** One tap at the door: money and handover in a single update, so a double tap can't take payment twice. */
+    pay_and_collect: {
+      set: `paid_method = ${method}, payment_status = 'PAID', paid_at = ?1, order_status = 'COLLECTED', collected_at = ?1`,
+      where: "order_status IN ('PLACED','READY') AND payment_status IN ('UNPAID','PROOF_RECEIVED')",
+      error: 'This order is already paid or collected.',
+    },
+    /** The customer says they transferred. Still not paid: someone has to see it in the bank app. */
+    claim_transfer: {
+      set: "payment_status = 'PROOF_RECEIVED'",
+      where: "order_status IN ('PLACED','READY','COLLECTED') AND payment_status = 'UNPAID'",
+      error: 'Only unpaid orders can be set to “check transfer”.',
     },
     reject_proof: {
       set: "payment_status = 'UNPAID'",
       where: "payment_status = 'PROOF_RECEIVED'",
-      error: 'There is no screenshot waiting for review.',
+      error: 'There is no transfer waiting to be checked.',
     },
     mark_unpaid: {
-      set: `payment_status = CASE WHEN EXISTS (SELECT 1 FROM payment_proofs p WHERE p.order_id = orders.id) THEN 'PROOF_RECEIVED' ELSE 'UNPAID' END, paid_at = NULL`,
+      set: `payment_status = CASE WHEN EXISTS (SELECT 1 FROM payment_proofs p WHERE p.order_id = orders.id) THEN 'PROOF_RECEIVED' ELSE 'UNPAID' END, paid_at = NULL, paid_method = NULL`,
       where: "payment_status = 'PAID' AND order_status IN ('PLACED','READY')",
       error: 'Only paid, uncollected orders can be set back to unpaid.',
     },
@@ -409,6 +476,12 @@ export async function applyAdminAction(
       set: "order_status = 'COLLECTED', collected_at = ?1",
       where: "order_status IN ('PLACED','READY') AND payment_status = 'PAID'",
       error: 'Payment must be verified (or cash received) before collection.',
+    },
+    /** The one exception to "pay first": needs a written reason and stays on the list of money owed. */
+    collect_unpaid: {
+      set: "order_status = 'COLLECTED', collected_at = ?1",
+      where: "order_status IN ('PLACED','READY') AND payment_status IN ('UNPAID','PROOF_RECEIVED')",
+      error: 'Only unpaid, uncollected orders can be handed over this way.',
     },
     undo_collected: {
       set: "order_status = 'READY', collected_at = NULL",
@@ -433,7 +506,8 @@ export async function applyAdminAction(
         .bind(t, reason, orderId),
       db
         .prepare(
-          `UPDATE runs SET booked_wraps = booked_wraps - (SELECT total_wraps FROM orders WHERE id = ?1), updated_at = ?2
+          `UPDATE runs SET booked_wraps = booked_wraps - (SELECT total_wraps FROM orders WHERE id = ?1),
+             booked_portions = booked_portions - (SELECT chicken_portions FROM orders WHERE id = ?1), updated_at = ?2
            WHERE id = (SELECT run_id FROM orders WHERE id = ?1)
              AND EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND order_status = 'CANCELLED' AND capacity_released = 0)`,
         )
@@ -452,12 +526,13 @@ export async function applyAdminAction(
     if (res[0].meta.changes !== 1) {
       throw new DomainError('BAD_TRANSITION', 'Only placed or ready orders can be cancelled.', 409);
     }
-    await logEvent(db, orderId, 'admin', 'cancel', reason);
+    await logEvent(db, orderId, 'admin', 'cancel', reason, staff);
     return (await getOrderById(db, orderId))!;
   }
 
   const def = sql[action];
   if (!def) throw new DomainError('UNKNOWN_ACTION', 'Unknown action.');
+  if (action === 'collect_unpaid' && !reason) throw new DomainError('REASON_REQUIRED', 'Write who agreed and why before handing over unpaid food.');
   const res = await db
     .prepare(`UPDATE orders SET ${def.set}, updated_at = ?1 WHERE id = ?2 AND ${def.where}`)
     .bind(t, orderId)
@@ -467,8 +542,15 @@ export async function applyAdminAction(
     if (!exists) throw new DomainError('ORDER_NOT_FOUND', 'Order not found.', 404);
     throw new DomainError('BAD_TRANSITION', def.error, 409);
   }
-  await logEvent(db, orderId, 'admin', action, reason);
-  return (await getOrderById(db, orderId))!;
+  const after = (await getOrderById(db, orderId))!;
+  const how = after.paid_method === 'CASH' ? 'cash' : 'transfer';
+  if (action === 'pay_and_collect') {
+    await logEvent(db, orderId, 'admin', 'mark_paid', how, staff);
+    await logEvent(db, orderId, 'admin', 'mark_collected', null, staff);
+  } else {
+    await logEvent(db, orderId, 'admin', action, action === 'mark_paid' ? [how, reason].filter(Boolean).join('; ') : reason, staff);
+  }
+  return after;
 }
 
 export interface OrderPatch {
@@ -483,7 +565,7 @@ export interface OrderPatch {
 }
 
 /** Owner edits details. Moving to another slot moves the wraps atomically. */
-export async function updateOrderDetails(db: D1Database, orderId: number, patch: OrderPatch, now: Date = new Date()): Promise<Order> {
+export async function updateOrderDetails(db: D1Database, orderId: number, patch: OrderPatch, now: Date = new Date(), staff: string | null = null): Promise<Order> {
   const order = await getOrderById(db, orderId);
   if (!order) throw new DomainError('ORDER_NOT_FOUND', 'Order not found.', 404);
   const t = now.toISOString();
@@ -543,8 +625,131 @@ export async function updateOrderDetails(db: D1Database, orderId: number, patch:
       .bind(...vals, t, orderId)
       .run();
   }
-  if (changes.length) await logEvent(db, orderId, 'admin', 'edit', changes.join('; '));
+  if (changes.length) await logEvent(db, orderId, 'admin', 'edit', changes.join('; '), staff);
   return (await getOrderById(db, orderId))!;
+}
+
+/**
+ * Adds one free item to an order that is already in (birthday wrap, loyalty reward). It costs nothing but still
+ * takes a wrap and chicken, and shows up on the kitchen screen, stickers and packing list like any other item.
+ */
+export async function addGift(
+  db: D1Database,
+  orderId: number,
+  itemCode: string,
+  reason: GiftReason,
+  staff: string | null = null,
+  now: Date = new Date(),
+): Promise<Order> {
+  const order = await getOrderById(db, orderId);
+  if (!order) throw new DomainError('ORDER_NOT_FOUND', 'Order not found.', 404);
+  const { menu, modifiers } = await loadMenu(db);
+  if (menu.find((m) => m.code === itemCode)?.category === 'PARTY_SET') throw new DomainError('BAD_GIFT', 'Party Sets can’t be added as a free item.');
+  const line = priceCart([{ item_code: itemCode, quantity: 1, gift: reason }], menu, modifiers, { allowGifts: true }).lines[0];
+  const { loyalty } = await loadSettings(db);
+  if (reason === 'LOYALTY' && !loyalty.enabled) throw new DomainError('LOYALTY_OFF', 'Loyalty rewards are switched off.', 409);
+  const t = now.toISOString();
+  const ok = `EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND order_status = 'PLACED' AND capacity_released = 0)${
+    reason === 'LOYALTY' ? ` AND ${rewardsLeftSql('(SELECT customer_phone FROM orders WHERE id = ?1)', loyalty.every)} >= 1` : ''
+  }`;
+  try {
+    await db.batch([
+      // Not allowed (collected meanwhile, reward already used)? capacity+1 breaks the CHECK and nothing is saved.
+      db
+        .prepare(
+          `UPDATE runs SET booked_wraps = booked_wraps + CASE WHEN ${ok} THEN ?2 ELSE capacity_wraps + 1 END,
+             booked_portions = booked_portions + ?3, updated_at = ?4 WHERE id = ?5`,
+        )
+        .bind(orderId, line.wraps, line.portions_each, t, order.run_id),
+      db.prepare('UPDATE run_slots SET booked_wraps = booked_wraps + ?2 WHERE id = (SELECT slot_id FROM orders WHERE id = ?1)').bind(orderId, line.wraps),
+      db
+        .prepare(
+          `INSERT INTO order_items (order_id, item_code, item_name, category, quantity, unit_price_cents, wrap_units_each,
+             modifiers_json, modifiers_label, line_total_cents, sort_order, portions_each, gift_reason)
+           VALUES (?1, ?2, ?3, ?4, 1, 0, ?5, '[]', '', 0, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM order_items WHERE order_id = ?1), ?6, ?7)`,
+        )
+        .bind(orderId, line.item_code, line.item_name, line.category, line.wrap_units_each, line.portions_each, reason),
+      db
+        .prepare('UPDATE orders SET total_wraps = total_wraps + ?2, chicken_portions = chicken_portions + ?3, updated_at = ?4 WHERE id = ?1')
+        .bind(orderId, line.wraps, line.portions_each, t),
+      db
+        .prepare("INSERT INTO order_events (order_id, actor, action, detail, staff) VALUES (?1, 'admin', 'gift_added', ?2, ?3)")
+        .bind(orderId, `${line.item_name} (${reason === 'LOYALTY' ? 'loyalty reward' : 'complimentary'})`, staff),
+    ]);
+  } catch (e) {
+    if (!isCheckFailure(e)) throw e;
+    const fresh = await getOrderById(db, orderId);
+    if (fresh?.order_status !== 'PLACED') throw new DomainError('BAD_TRANSITION', 'Free items can only be added before the order is ready.', 409);
+    if (reason === 'LOYALTY') {
+      const left = await db.prepare(`SELECT ${rewardsLeftSql('?1', loyalty.every)} AS n`).bind(fresh.customer_phone).first<{ n: number }>();
+      if ((left?.n ?? 0) < 1) throw new DomainError('NO_REWARD', 'This customer has no free wrap to claim.', 409);
+    }
+    throw new DomainError('CAPACITY', 'No room left for another wrap in this run or pickup time.', 409);
+  }
+  return (await getOrderById(db, orderId))!;
+}
+
+/** Why two orders can't become one, or null when they can. */
+export function mergeBlocker(keep: Order, other: Order): string | null {
+  if (keep.id === other.id || keep.run_id !== other.run_id) return 'These orders are not in the same run.';
+  if (!keep.customer_phone || keep.customer_phone !== other.customer_phone) return 'The phone numbers are different.';
+  if (keep.order_status !== 'PLACED' || other.order_status !== 'PLACED') return 'One of them is already ready, collected or cancelled.';
+  if (keep.slot_id !== other.slot_id) return 'The pickup times are different. Move one first.';
+  if (keep.payment_status !== other.payment_status) return 'One is paid and the other is not. Settle the payment first, or just hand them over together.';
+  if (keep.payment_status !== 'PAID' && keep.payment_method !== other.payment_method) return 'One is cash and the other is transfer. Just hand them over together.';
+  if (keep.payment_status === 'PAID' && keep.paid_method !== other.paid_method) return 'They were paid in different ways. Just hand them over together.';
+  return null;
+}
+
+/**
+ * Combines two orders of the same person: `other`'s items, screenshots and money move to `keep`, which keeps its
+ * pickup code. The emptied order is closed and its customer link opens the combined order. Wraps and chicken stay
+ * booked exactly once. The conditions are checked again inside the transaction; a double tap changes nothing.
+ */
+export async function mergeOrders(db: D1Database, keepId: number, otherId: number, staff: string | null = null, now: Date = new Date()): Promise<Order> {
+  const [keep, other] = await Promise.all([getOrderById(db, keepId), getOrderById(db, otherId)]);
+  if (!keep || !other) throw new DomainError('ORDER_NOT_FOUND', 'Order not found.', 404);
+  const why = mergeBlocker(keep, other);
+  if (why) throw new DomainError('CANT_MERGE', why, 409);
+  const t = now.toISOString();
+  const merged = '(SELECT merged_into FROM orders WHERE id = ?2) = ?1';
+  const res = await db.batch([
+    db
+      .prepare(
+        `UPDATE orders SET order_status = 'CANCELLED', cancelled_at = ?3, cancel_reason = 'Combined with another order',
+           merged_into = ?1, capacity_released = 1, updated_at = ?3
+         WHERE id = ?2 AND id <> ?1 AND order_status = 'PLACED' AND capacity_released = 0 AND EXISTS (
+           SELECT 1 FROM orders a WHERE a.id = ?1 AND a.run_id = orders.run_id AND a.slot_id = orders.slot_id
+             AND a.customer_phone <> '' AND a.customer_phone = orders.customer_phone AND a.order_status = 'PLACED'
+             AND a.payment_status = orders.payment_status AND a.paid_method IS orders.paid_method
+             AND (a.payment_status = 'PAID' OR a.payment_method = orders.payment_method))`,
+      )
+      .bind(keepId, otherId, t),
+    db
+      .prepare(
+        `UPDATE orders SET
+           total_cents = total_cents + b.c, total_wraps = total_wraps + b.w, chicken_portions = chicken_portions + b.p,
+           bag_count = MIN(26, bag_count + b.bags),
+           customer_note = NULLIF(TRIM(COALESCE(customer_note, '') || CASE WHEN customer_note <> '' AND b.note <> '' THEN ' / ' ELSE '' END || b.note), ''),
+           admin_note = NULLIF(TRIM(COALESCE(admin_note, '') || CASE WHEN admin_note <> '' AND b.anote <> '' THEN ' / ' ELSE '' END || b.anote), ''),
+           notes_checked_at = CASE WHEN b.unread THEN NULL ELSE notes_checked_at END,
+           updated_at = ?3
+         FROM (SELECT total_cents AS c, total_wraps AS w, chicken_portions AS p, bag_count AS bags, COALESCE(customer_note, '') AS note,
+                 COALESCE(admin_note, '') AS anote,
+                 notes_checked_at IS NULL AND (COALESCE(customer_note, '') <> '' OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = ?2 AND i.comment IS NOT NULL)) AS unread
+               FROM orders WHERE id = ?2) AS b
+         WHERE orders.id = ?1 AND ${merged} AND b.w + b.c > 0`,
+      )
+      .bind(keepId, otherId, t),
+    db.prepare(`UPDATE order_items SET order_id = ?1, sort_order = sort_order + 100 WHERE order_id = ?2 AND ${merged}`).bind(keepId, otherId),
+    db.prepare(`UPDATE payment_proofs SET order_id = ?1 WHERE order_id = ?2 AND ${merged}`).bind(keepId, otherId),
+    // Emptied, so sales, chicken and the CSV count the food and money once (on the kept order).
+    db.prepare("UPDATE orders SET total_cents = 0, total_wraps = 0, chicken_portions = 0, payment_status = 'UNPAID', paid_method = NULL, paid_at = NULL WHERE id = ?2 AND merged_into = ?1").bind(keepId, otherId),
+  ]);
+  if (res[0].meta.changes !== 1) throw new DomainError('CONFLICT', 'One of the orders just changed. Refresh and try again.', 409);
+  await logEvent(db, keepId, 'admin', 'combined', `${other.order_no} (code ${other.pickup_code}, ${other.total_cents / 100} BND) added to this order`, staff);
+  await logEvent(db, otherId, 'admin', 'combined', `moved into ${keep.order_no} (code ${keep.pickup_code})`, staff);
+  return (await getOrderById(db, keepId))!;
 }
 
 /** The run's hidden counter slot used by the till (created on first use; one per run). */

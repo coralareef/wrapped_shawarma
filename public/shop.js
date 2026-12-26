@@ -7,6 +7,8 @@
   const run = data.run;
   const CART_KEY = isAdmin ? `wrapped_admin_cart_${run && run.id}` : 'wrapped_cart_v1';
   const PROFILE_KEY = 'wrapped_profile_v1';
+  const ORDERS_KEY = 'wrapped_orders_v1'; // links to orders placed on this phone
+  const REF_KEY = `${CART_KEY}_ref`; // one id per order attempt, so sending twice never orders twice
   const menuByCode = Object.fromEntries(data.menu.map((m) => [m.code, m]));
   const modByCode = Object.fromEntries(data.modifiers.map((m) => [m.code, m]));
   const CATS = [
@@ -50,10 +52,18 @@
   };
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)).replace(/[^A-Za-z0-9_-]/g, '');
 
+  /** Same rule as the server: we no longer cut wraps, so say it before the customer orders. */
+  const cutNote = (text) => {
+    if (isAdmin || !data.cut || !text) return false;
+    const t = text.replace(/[’‘]/g, "'");
+    return !new RegExp(data.cut.except, 'i').test(t) && data.cut.patterns.some((p) => new RegExp(p, 'i').test(t));
+  };
+
   // ---------- cart ----------
-  let cart = load(CART_KEY, []).filter((l) => menuByCode[l.item_code] && menuByCode[l.item_code].available);
+  const readCart = () => load(CART_KEY, []).filter((l) => menuByCode[l.item_code] && menuByCode[l.item_code].available);
+  let cart = readCart();
   let slots = data.slots;
-  const unitPrice = (l) => menuByCode[l.item_code].price_cents + (l.modifiers || []).reduce((s, c) => s + (modByCode[c]?.price_delta_cents || 0), 0);
+  const unitPrice = (l) => (l.gift ? 0 : menuByCode[l.item_code].price_cents + (l.modifiers || []).reduce((s, c) => s + (modByCode[c]?.price_delta_cents || 0), 0));
   const lineWraps = (l) => menuByCode[l.item_code].wrap_units * l.quantity;
   const totals = () => ({
     cents: cart.reduce((s, l) => s + unitPrice(l) * l.quantity, 0),
@@ -64,6 +74,7 @@
     a.item_code === b.item_code &&
     (a.party_config || null) === (b.party_config || null) &&
     (a.comment || '') === (b.comment || '') &&
+    !!a.gift === !!b.gift &&
     [...(a.modifiers || [])].sort().join() === [...(b.modifiers || [])].sort().join();
   function addLine(line) {
     const existing = cart.find((l) => sameLine(l, line));
@@ -77,7 +88,7 @@
     render();
   }
   const lineLabel = (l) =>
-    [l.party_config ? PARTY.find((p) => p[0] === l.party_config)[1] : null, ...(l.modifiers || []).map((c) => modByCode[c]?.label)]
+    [l.gift ? 'FREE' : null, l.party_config ? PARTY.find((p) => p[0] === l.party_config)[1] : null, ...(l.modifiers || []).map((c) => modByCode[c]?.label)]
       .filter(Boolean)
       .join(', ');
 
@@ -128,7 +139,7 @@
     if (!item.available) side = h('span', { class: 'tag' }, 'Sold out');
     else if (!canOrder) side = null;
     else if (simple) {
-      const line = cart.find((l) => l.item_code === item.code);
+      const line = cart.find((l) => l.item_code === item.code && !l.gift);
       side = line
         ? stepper(line.quantity, (q) => {
             line.quantity = q;
@@ -156,6 +167,18 @@
   function render() {
     const t = totals();
     const kids = [hero()];
+    const mine = isAdmin || !run ? [] : load(ORDERS_KEY, []).filter((o) => o.run_id === run.id);
+    if (mine.length) {
+      kids.push(
+        h(
+          'section',
+          { class: 'card success', id: 'my-orders' },
+          h('strong', {}, 'You already ordered for this pickup day'),
+          mine.map((o) => h('div', { class: 'row between', style: 'margin-top:.5rem' }, h('span', {}, `${o.name} · ${o.slot}`), h('a', { class: 'btn sm', href: o.url }, 'Open my order'))),
+          h('p', { class: 'muted small', style: 'margin:.5rem 0 0' }, 'Order again only if you want more food.'),
+        ),
+      );
+    }
     // A category with nothing available today (e.g. no drinks this run) is hidden entirely.
     const present = CATS.filter(([c]) => data.menu.some((m) => m.category === c && (m.available || isAdmin)));
     kids.push(
@@ -227,8 +250,9 @@
       }
       s.rebuild();
     };
+    const cutWarn = h('p', { class: 'notice', role: 'status', hidden: true }, data.cut ? data.cut.message : '');
     const s = sheet(() => {
-      const unit = item.price_cents + st.modifiers.reduce((a, c) => a + (modByCode[c]?.price_delta_cents || 0), 0);
+      const unit = st.gift ? 0 : item.price_cents + st.modifiers.reduce((a, c) => a + (modByCode[c]?.price_delta_cents || 0), 0);
       const ready = !isParty || st.party_config;
       return [
         head(item.name, item.description),
@@ -276,8 +300,12 @@
               'label',
               { class: 'field' },
               'Note for this item (optional)',
-              h('input', { type: 'text', maxlength: '140', value: st.comment, placeholder: 'e.g. cut in half', oninput: (e) => (st.comment = e.target.value) }),
+              h('input', { type: 'text', maxlength: '140', value: st.comment, placeholder: 'e.g. sauce on the side', oninput: (e) => ((st.comment = e.target.value), (cutWarn.hidden = !cutNote(st.comment))) }),
+              cutWarn,
             )
+          : null,
+        isAdmin && !isParty
+          ? h('label', { class: 'option' }, h('span', {}, 'Free item', h('div', { class: 'sub' }, 'Birthday, sorry or thank you: B$0, still made by the kitchen')), h('input', { type: 'checkbox', checked: st.gift, onchange: (e) => ((st.gift = e.target.checked), (st.modifiers = st.modifiers.filter((c) => !modByCode[c].price_delta_cents)), s.rebuild()) }))
           : null,
         h(
           'div',
@@ -290,14 +318,15 @@
               type: 'button',
               disabled: !ready,
               onclick: () => {
-                addLine({ item_code: item.code, quantity: st.quantity, modifiers: st.modifiers, party_config: st.party_config || null, comment: st.comment.trim() || null });
+                if (cutNote(st.comment)) return void (cutWarn.hidden = false);
+                addLine({ item_code: item.code, quantity: st.quantity, modifiers: st.modifiers, party_config: st.party_config || null, comment: st.comment.trim() || null, ...(st.gift ? { gift: 'COMPLIMENTARY' } : {}) });
                 closeSheet();
               },
             },
             ready ? `Add ${st.quantity} · ${money(unit * st.quantity)}` : 'Choose 10 Classic / Meaty / Mixed',
           ),
         ),
-        st.modifiers.length && st.quantity > 1 ? h('p', { class: 'muted small' }, `These options apply to all ${st.quantity}. Want them different? Add them separately.`) : null,
+        st.modifiers.length && st.quantity > 1 ? h('p', { class: 'muted small' }, `These options apply to all ${st.quantity}. Want one different? Add it separately, so the kitchen gets it right.`) : null,
       ];
     });
   }
@@ -331,7 +360,6 @@
       mark_paid: false,
       error: '',
       busy: false,
-      client_ref: uid(),
     };
     const s = sheet(() => {
       const t = totals();
@@ -355,7 +383,15 @@
                 { class: 'grow' },
                 h('strong', {}, menuByCode[l.item_code].name),
                 lineLabel(l) ? h('div', { class: 'mods' }, lineLabel(l)) : null,
-                l.comment ? h('div', { class: 'note' }, `“${l.comment}”`) : null,
+                l.comment
+                  ? h(
+                      'label',
+                      { class: 'small' },
+                      'Note: ',
+                      h('input', { type: 'text', class: 'line-note', maxlength: '140', 'aria-label': `Note for ${menuByCode[l.item_code].name}`, value: l.comment, onchange: (e) => ((l.comment = e.target.value.trim() || null), commit(), s.rebuild()) }),
+                    )
+                  : null,
+                cutNote(l.comment) ? h('p', { class: 'error small' }, data.cut.message) : null,
                 h('div', { class: 'small muted' }, money(unitPrice(l) * l.quantity)),
               ),
               stepper(l.quantity, (q) => {
@@ -453,7 +489,7 @@
         h('input', { class: 'hp', type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off', 'aria-hidden': 'true' }),
         f.error ? h('p', { class: 'error', role: 'alert' }, f.error) : null,
         h('button', { class: 'btn primary big block', type: 'button', disabled: f.busy, onclick: submit }, f.busy ? 'Placing order…' : `Place order · ${money(t.cents)}`),
-        !isAdmin ? h('p', { class: 'muted small center' }, 'You can send your order to us on WhatsApp on the next page.') : null,
+        !isAdmin ? h('p', { class: 'muted small center' }, 'Your order is saved as soon as you tap this. No need to message us.') : null,
       ];
     });
 
@@ -463,6 +499,7 @@
       else if (!isAdmin && !f.customer_phone.trim()) f.error = 'Please enter your WhatsApp number.';
       else if (!f.slot_id) f.error = 'Please choose a pickup time.';
       else if (f.collector_type !== 'SELF' && !f.collector_name.trim()) f.error = "Please enter the collector's name.";
+      else if (cutNote(f.customer_note) || cart.some((l) => cutNote(l.comment))) f.error = data.cut.message;
       if (f.error) return s.rebuild();
       f.busy = true;
       s.rebuild();
@@ -476,11 +513,15 @@
         collector_phone: f.collector_type === 'SELF' ? null : f.collector_phone.trim(),
         payment_method: f.payment_method,
         customer_note: f.customer_note.trim() || null,
-        items: cart.map((l) => ({ item_code: l.item_code, quantity: l.quantity, modifiers: l.modifiers || [], party_config: l.party_config || null, comment: l.comment || null })),
-        client_ref: f.client_ref,
+        items: cart.map((l) => ({ item_code: l.item_code, quantity: l.quantity, modifiers: l.modifiers || [], party_config: l.party_config || null, comment: l.comment || null, ...(l.gift ? { gift: l.gift } : {}) })),
         website: s.body.querySelector('input[name=website]')?.value || undefined,
         ...(isAdmin ? { bag_count: f.bag_count, mark_paid: f.mark_paid } : {}),
       };
+      // Same order again (bad signal, page reloaded, second tab)? Send the same id, so the server returns the first one.
+      const sig = JSON.stringify(body);
+      const last = load(REF_KEY, null);
+      body.client_ref = last && last.sig === sig && Date.now() - last.at < 30 * 60000 ? last.ref : uid();
+      save(REF_KEY, { sig, ref: body.client_ref, at: Date.now() });
       try {
         const r = await fetch(data.submit_url, {
           method: 'POST',
@@ -494,20 +535,35 @@
           if (['SOLD_OUT', 'SLOT_FULL', 'CAPACITY'].includes(res.error)) await refreshSlots();
           return s.rebuild();
         }
-        if (!isAdmin) save(PROFILE_KEY, { name: body.customer_name, phone: body.customer_phone });
+        if (!isAdmin) {
+          save(PROFILE_KEY, { name: body.customer_name, phone: body.customer_phone });
+          const url = String(res.url).split('?')[0];
+          const slot = slots.find((x) => x.id === body.slot_id);
+          save(ORDERS_KEY, [{ url, run_id: run.id, name: body.customer_name, slot: slot ? slot.label : '' }, ...load(ORDERS_KEY, []).filter((x) => x.url !== url)].slice(0, 10));
+        }
         cart = [];
         save(CART_KEY, []);
+        save(REF_KEY, null); // done: ordering the same food again later is a new order
         location.href = res.url;
       } catch {
-        f.error = 'Network problem — please check your connection and try again.';
+        f.error = 'No connection. Tap “Place order” again: it won’t be ordered twice.';
         f.busy = false;
         s.rebuild();
       }
     }
+    s.checkout = true;
     refreshSlots().then(() => openSheet && openSheet.rebuild());
   }
 
   render();
+  // Shop open in two tabs, or back from the order page: always show the same cart.
+  const sync = () => {
+    cart = readCart();
+    render();
+    if (openSheet && openSheet.checkout) openSheet.rebuild();
+  };
+  window.addEventListener('storage', (e) => (e.key === CART_KEY || e.key === ORDERS_KEY) && sync());
+  window.addEventListener('pageshow', (e) => e.persisted && (closeSheet(), sync()));
   // Keep the "wraps left" counter live.
   if (!isAdmin && run) {
     setInterval(async () => {

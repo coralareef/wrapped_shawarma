@@ -62,6 +62,9 @@ try {
   const pressed = await page.locator('.sheet .chip.on').allTextContents();
   assert(pressed.some((t) => t.startsWith('Extra Spicy')) && !pressed.some((t) => t.startsWith('No Spicy')), 'spice level is exclusive');
   await page.locator('.sheet input[type=text]').fill('cut in half');
+  await page.locator('.sheet').getByRole('button', { name: /^Add 1/ }).click();
+  assert(await page.locator('.sheet .notice', { hasText: 'don’t cut wraps' }).isVisible(), 'cutting is refused before ordering');
+  await page.locator('.sheet input[type=text]').fill('1 without pickles');
   await page.locator('.sheet .stepper button[aria-label=More]').click();
   assert(!/\bnull\b|undefined/.test(await page.locator('.sheet').innerText()), 'no null/undefined text in customise sheet');
   await shot(page, '02-customise');
@@ -87,16 +90,31 @@ try {
   step(`${disabledSlots} slot(s) too full for this order are disabled`);
   await page.locator('.sheet label.option:not(.disabled)', { hasText: /\d:\d\d [AP]M - / }).first().click();
   await shot(page, '03-checkout');
+  // Bad signal: the order reaches us but the answer is lost. Tapping again must not order twice.
+  let posts = 0;
+  let orderNo = '';
+  await page.route('**/api/public/orders', async (route) => {
+    const res = await route.fetch();
+    orderNo = (await res.json()).order_no;
+    if (++posts === 1) return route.abort();
+    return route.fulfill({ response: res });
+  });
+  await page.locator('.sheet').getByRole('button', { name: /Place order/ }).click();
+  await page.waitForSelector('.sheet .error:has-text("No connection")');
+  const firstNo = orderNo;
+  errors.length = 0; // the aborted request logs a browser error on purpose
   await page.locator('.sheet').getByRole('button', { name: /Place order/ }).click();
   await page.waitForURL(/\/o\/[A-Za-z0-9_-]+\?new=1/);
+  assert(posts === 2 && orderNo === firstNo, 'retry returns the same order');
+  await page.unroute('**/api/public/orders');
   const orderUrl = page.url().replace('?new=1', '');
-  const orderNo = (await page.textContent('.order-no')).trim();
+  assert((await page.textContent('#order-saved')).includes('Order saved'), 'customer is told the order is saved');
   step(`placed ${orderNo}`);
   assert(/^WR-\d{8}[A-Z]?-(R\d+-)?\d{3}$/.test(orderNo), 'order number format');
   assert((await page.locator('.pickup-code').count()) === 0, 'pickup code hidden before payment');
-  const wa = await page.locator('a.btn.wa').first().getAttribute('href');
+  const wa = await page.locator('#wa-optional').getAttribute('href');
   assert(wa.startsWith('https://wa.me/6737500246?text='), 'WhatsApp link goes to the business number');
-  assert(decodeURIComponent(wa).includes(orderNo), 'WhatsApp text includes order no');
+  assert(decodeURIComponent(wa).includes(orderUrl.split('/o/')[1]), 'WhatsApp text links to the order');
   await shot(page, '04-order-placed');
 
   // 5. Upload synthetic transfer screenshot
@@ -137,8 +155,8 @@ try {
   assert(imgOk, 'proof image renders for admin');
   assert(!/\bnull\b|undefined/.test(await admin.locator('.sheet').innerText()), 'no null/undefined text in order detail');
   await shot(admin, '07-admin-order');
-  await admin.getByRole('button', { name: '✓ Verify paid' }).click();
-  await admin.waitForSelector('.sheet .pill.ok:text("Paid")');
+  await admin.click('#paid-transfer');
+  await admin.waitForSelector('.sheet .pill.ok:text("Paid · transfer")');
   const waAdmin = await admin.locator('.sheet a.btn.wa').getAttribute('href');
   assert(waAdmin.startsWith('https://wa.me/6738123456?text='), 'owner WhatsApp link goes to customer');
   assert(decodeURIComponent(waAdmin).includes('Pickup code'), 'confirmation includes pickup code');
@@ -148,6 +166,16 @@ try {
   const code = (await page.textContent('.pickup-code')).trim();
   assert(/^\d{4}$/.test(code), 'pickup code shown after payment');
   await shot(page, '08-customer-paid');
+  await page.goto(BASE + '/');
+  assert(await page.locator('#my-orders a[href^="/o/"]').isVisible(), 'shop reminds them they already ordered');
+
+  step('staff read the note and split 2 Classic into 1 normal + 1 without pickles');
+  await admin.click('#read-note');
+  await admin.locator('.notes-sheet').getByRole('button', { name: 'Split off 1' }).first().click();
+  await admin.locator('.split-part').nth(1).getByRole('button', { name: 'No Pickles' }).click();
+  await shot(admin, '08b-note-split');
+  await admin.getByRole('button', { name: 'Save for the kitchen' }).click();
+  await admin.waitForSelector('#read-note', { state: 'detached' });
 
   step('ready + collected');
   await admin.getByRole('button', { name: 'Mark ready' }).click();
@@ -157,7 +185,7 @@ try {
 
   step('kitchen totals + labels + csv');
   await admin.keyboard.press('Escape');
-  await admin.getByRole('button', { name: 'Kitchen' }).click();
+  await admin.locator('.tabs').getByRole('button', { name: 'Kitchen' }).click();
   await admin.waitForSelector('text=Classic wraps');
   await shot(admin, '09-kitchen');
   const runId = await admin.evaluate(() => localStorage.getItem('wrapped_admin_run') || document.querySelector('.atop select')?.value);
@@ -177,7 +205,7 @@ try {
   await admin.locator('.sheet label.option:not(.disabled)', { hasText: /\d:\d\d [AP]M - / }).first().click();
   await admin.locator('.sheet label.option', { hasText: 'Cash on pickup' }).click();
   await admin.locator('.sheet').getByRole('button', { name: /Place order/ }).click();
-  await admin.waitForSelector('.sheet h2:text-matches("WR-")');
+  await admin.waitForSelector('.sheet h2:text-matches("Walk-in Cash")');
   const before = await admin.textContent('.amain strong');
   await admin.getByRole('button', { name: /Cash B\$5\.00 \+ collected/ }).click();
   await admin.waitForSelector('.sheet .pill:text("Collected")');
@@ -186,7 +214,7 @@ try {
   step('cancel an order frees its wraps');
   await placeExtra();
   await admin.goto(`${BASE}/admin`);
-  await admin.getByRole('button', { name: /^Unpaid/ }).click();
+  await admin.getByRole('button', { name: /^Unpaid \d/ }).click();
   await admin.locator('.ocard', { hasText: 'Cancel Me' }).first().click();
   const leftBefore2 = parseInt(await admin.textContent('.amain strong'), 10);
   await admin.getByRole('button', { name: 'Cancel order' }).click();
@@ -322,7 +350,7 @@ try {
   await till.click('#pr-print');
   await till.waitForSelector('#pr-message:has-text("Sent 2 receipts")', { timeout: 60000 });
   const many = await printedText();
-  assert(picked.length === 2 && picked.every((no) => many.includes(`Order ${no}`)), `both ticked receipts printed: ${picked}`);
+  assert(picked.length === 2 && picked.every((no) => many.includes(`Ref ${no}`)), `both ticked receipts printed: ${picked}`);
   assert(many.split('WRAPPED').length === 3, 'only the ticked receipts printed');
   assert((await till.locator('.pr-row.done').count()) === 2, 'printed orders are marked');
 

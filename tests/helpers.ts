@@ -5,12 +5,16 @@ import type { Env } from '../src/env';
 
 type Proxy = Awaited<ReturnType<typeof getPlatformProxy<Env>>>;
 
-/** A fresh, in-memory local D1 (real SQLite via Miniflare) with all migrations applied. */
-export async function createTestDb(): Promise<{ db: D1Database; dispose: () => Promise<void>; proxy: Proxy }> {
+/** A fresh, in-memory local D1 (real SQLite via Miniflare) with all migrations applied (or only those `pick` accepts). */
+export async function createTestDb(pick: (file: string) => boolean = () => true): Promise<{ db: D1Database; dispose: () => Promise<void>; proxy: Proxy }> {
   const proxy = await getPlatformProxy<Env>({ configPath: 'wrangler.toml', persist: false });
-  const db = proxy.env.DB;
+  await applyMigrations(proxy.env.DB, pick);
+  return { db: proxy.env.DB, proxy, dispose: () => proxy.dispose() };
+}
+
+export async function applyMigrations(db: D1Database, pick: (file: string) => boolean): Promise<void> {
   const dir = 'db/migrations';
-  for (const file of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.sql') && pick(f)).sort()) {
     const sql = readFileSync(join(dir, file), 'utf8')
       .split('\n')
       .filter((line) => !line.trim().startsWith('--'))
@@ -21,7 +25,6 @@ export async function createTestDb(): Promise<{ db: D1Database; dispose: () => P
       .filter(Boolean);
     await db.batch(statements.map((s) => db.prepare(s)));
   }
-  return { db, proxy, dispose: () => proxy.dispose() };
 }
 
 export async function createRun(

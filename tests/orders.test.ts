@@ -172,7 +172,7 @@ describe('payment + fulfilment state machine', () => {
     expect(ev.results.map((e) => e.action)).toEqual(['created', 'proof_uploaded', 'mark_paid', 'mark_ready', 'mark_collected']);
   });
 
-  it('reject proof returns to UNPAID; cash orders get pickup details without proof', async () => {
+  it('reject proof returns to UNPAID; cash orders get pickup details without proof and may still send a transfer', async () => {
     const { runId, slotIds } = await createRun(db);
     const { order } = await createOrder(db, baseOrder(runId, slotIds[0]), { source: 'WEB' });
     await addPaymentProof(db, order.public_token, 'image/png', png());
@@ -183,7 +183,11 @@ describe('payment + fulfilment state machine', () => {
       source: 'WEB',
     });
     expect(pickupReleased(cash.order)).toBe(true);
-    await expect(addPaymentProof(db, cash.order.public_token, 'image/png', png())).rejects.toThrow(/cash/);
+    // Chose cash, then transferred after all: staff must check the bank, and the code they already have stays valid.
+    const switched = await addPaymentProof(db, cash.order.public_token, 'image/png', png());
+    expect(switched.payment_status).toBe('PROOF_RECEIVED');
+    expect(pickupReleased(switched)).toBe(true);
+    expect((await applyAdminAction(db, cash.order.id, 'mark_paid')).paid_method).toBe('BANK_TRANSFER');
   });
 
   it('cancel releases wraps exactly once, even when clicked twice concurrently', async () => {

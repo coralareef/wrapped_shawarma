@@ -6,7 +6,7 @@ type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 export const CAT_LOGO = raw('<img class="logo" src="/brand/cat-wrap.png" width="454" height="374" alt="">');
 export const CAT_HERO = raw('<img class="hero-cat" src="/brand/cat-wrap.png" width="454" height="374" alt="">');
 
-const ASSET_VERSION = '4';
+const ASSET_VERSION = '5';
 
 export function page(opts: {
   title: string;

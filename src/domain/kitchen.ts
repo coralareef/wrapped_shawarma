@@ -21,6 +21,12 @@ export interface MoneyTotals {
   unpaid_transfer_cents: number;
   cash_due_cents: number;
   refunded_cents: number;
+  /** Paid money split by how it actually came in. "unknown" = paid before the app recorded this. */
+  paid_cash_cents: number;
+  paid_transfer_cents: number;
+  paid_unknown_cents: number;
+  /** Food handed over before payment (with a written reason): still owed. */
+  owed_after_handover_cents: number;
 }
 
 /** Production totals for active (not cancelled) orders. Party Sets are split into wraps. */
@@ -89,7 +95,7 @@ export function kitchenTotals(orders: Pick<Order, 'id' | 'order_status'>[], item
 }
 
 export function moneyTotals(
-  orders: Pick<Order, 'order_status' | 'payment_status' | 'payment_method' | 'total_cents'>[],
+  orders: (Pick<Order, 'order_status' | 'payment_status' | 'payment_method' | 'total_cents'> & { paid_method?: Order['paid_method'] })[],
 ): MoneyTotals {
   const m: MoneyTotals = {
     orders: 0,
@@ -99,6 +105,10 @@ export function moneyTotals(
     unpaid_transfer_cents: 0,
     cash_due_cents: 0,
     refunded_cents: 0,
+    paid_cash_cents: 0,
+    paid_transfer_cents: 0,
+    paid_unknown_cents: 0,
+    owed_after_handover_cents: 0,
   };
   for (const o of orders) {
     if (o.payment_status === 'REFUNDED') {
@@ -108,8 +118,15 @@ export function moneyTotals(
     if (o.order_status === 'CANCELLED') continue;
     m.orders += 1;
     m.gross_cents += o.total_cents;
-    if (o.payment_status === 'PAID') m.paid_cents += o.total_cents;
-    else if (o.payment_status === 'PROOF_RECEIVED') m.proof_received_cents += o.total_cents;
+    if (o.payment_status === 'PAID') {
+      m.paid_cents += o.total_cents;
+      if (o.paid_method === 'CASH') m.paid_cash_cents += o.total_cents;
+      else if (o.paid_method === 'BANK_TRANSFER') m.paid_transfer_cents += o.total_cents;
+      else m.paid_unknown_cents += o.total_cents;
+      continue;
+    }
+    if (o.order_status === 'COLLECTED') m.owed_after_handover_cents += o.total_cents;
+    if (o.payment_status === 'PROOF_RECEIVED') m.proof_received_cents += o.total_cents;
     else if (o.payment_method === 'CASH') m.cash_due_cents += o.total_cents;
     else m.unpaid_transfer_cents += o.total_cents;
   }

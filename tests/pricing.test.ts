@@ -111,6 +111,10 @@ describe('kitchen + money totals', () => {
     comment: null,
     line_total_cents: 500,
     sort_order: 0,
+    portions_each: 1,
+    gift_reason: null,
+    kitchen_plan_json: null,
+    packed_at: null,
     ...o,
   });
   it('splits party sets into wraps and ignores cancelled orders', () => {

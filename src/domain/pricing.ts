@@ -1,4 +1,4 @@
-import { DomainError, type MenuItem, type Modifier, type PartyConfig } from './types';
+import { DomainError, type GiftReason, type MenuItem, type Modifier, type PartyConfig } from './types';
 
 export const MAX_LINES_PER_ORDER = 30;
 export const MAX_QTY_PER_LINE = 50;
@@ -11,6 +11,8 @@ export interface CartLineInput {
   modifiers?: string[];
   party_config?: PartyConfig | null;
   comment?: string | null;
+  /** Staff only: a free item. Costs nothing but still uses wraps, chicken and a sticker. */
+  gift?: GiftReason | null;
 }
 
 export interface PricedLine {
@@ -26,12 +28,16 @@ export interface PricedLine {
   comment: string | null;
   line_total_cents: number;
   wraps: number;
+  /** Chicken portions for one unit of this line. */
+  portions_each: number;
+  gift_reason: GiftReason | null;
 }
 
 export interface PricedCart {
   lines: PricedLine[];
   total_cents: number;
   total_wraps: number;
+  total_portions: number;
 }
 
 export const PARTY_CONFIG_LABEL: Record<PartyConfig, string> = {
@@ -49,6 +55,7 @@ export function priceCart(
   input: CartLineInput[],
   menu: MenuItem[],
   modifiers: Modifier[],
+  opts: { allowGifts?: boolean } = {},
 ): PricedCart {
   if (!Array.isArray(input) || input.length === 0) {
     throw new DomainError('EMPTY_CART', 'Your cart is empty.');
@@ -104,6 +111,9 @@ export function priceCart(
       throw new DomainError('PARTY_CONFIG_INVALID', `${item.name} is not a Party Set.`);
     }
 
+    const gift = raw.gift ?? null;
+    if (gift && !opts.allowGifts) throw new DomainError('GIFT_NOT_ALLOWED', 'Free items can only be added by Wrapped.');
+
     const comment = (raw.comment ?? '').trim();
     if (comment.length > MAX_COMMENT_LENGTH) {
       throw new DomainError('COMMENT_TOO_LONG', `Notes must be ${MAX_COMMENT_LENGTH} characters or less.`);
@@ -111,7 +121,7 @@ export function priceCart(
 
     // Keep modifiers in menu order so labels read consistently.
     mods.sort((a, b) => a.sort_order - b.sort_order);
-    const unit = item.price_cents + mods.reduce((sum, m) => sum + m.price_delta_cents, 0);
+    const unit = gift ? 0 : item.price_cents + mods.reduce((sum, m) => sum + m.price_delta_cents, 0);
     return {
       item_code: item.code,
       item_name: item.name,
@@ -127,18 +137,21 @@ export function priceCart(
       comment: comment || null,
       line_total_cents: unit * qty,
       wraps: item.wrap_units * qty,
+      portions_each: item.wrap_units * (1 + mods.reduce((sum, m) => sum + (m.extra_portions ?? 0), 0)),
+      gift_reason: gift,
     };
   });
 
   const total_cents = lines.reduce((s, l) => s + l.line_total_cents, 0);
   const total_wraps = lines.reduce((s, l) => s + l.wraps, 0);
+  const total_portions = lines.reduce((s, l) => s + l.portions_each * l.quantity, 0);
   if (total_wraps > MAX_WRAPS_PER_ORDER) {
     throw new DomainError(
       'ORDER_TOO_LARGE',
       `Orders are limited to ${MAX_WRAPS_PER_ORDER} wraps online. Message us on WhatsApp for bigger orders.`,
     );
   }
-  return { lines, total_cents, total_wraps };
+  return { lines, total_cents, total_wraps, total_portions };
 }
 
 export function formatBnd(cents: number): string {

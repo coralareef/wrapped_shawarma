@@ -16,7 +16,11 @@ export interface MenuItem {
   allow_modifiers: number;
   is_available: number;
   sort_order: number;
+  /** Cooked chicken in one portion; null = never weighed. */
+  cooked_grams?: number | null;
 }
+
+export type GiftReason = 'COMPLIMENTARY' | 'LOYALTY';
 
 export interface Modifier {
   code: string;
@@ -25,6 +29,8 @@ export interface Modifier {
   exclusive_group: string | null;
   is_available: number;
   sort_order: number;
+  /** Extra chicken portions per wrap/bowl (Extra Meat = 1). */
+  extra_portions?: number;
 }
 
 export interface Run {
@@ -36,6 +42,9 @@ export interface Run {
   status: RunStatus;
   capacity_wraps: number;
   booked_wraps: number;
+  /** Chicken limit in portions (Extra Meat uses 2). null = not set. */
+  capacity_portions: number | null;
+  booked_portions: number;
   last_order_seq: number;
   notes: string | null;
   created_at: string;
@@ -86,6 +95,11 @@ export interface Order {
   collected_at: string | null;
   cancelled_at: string | null;
   cash_tendered_cents: number | null;
+  chicken_portions: number;
+  /** How the money actually came in (payment_method is what was chosen at checkout). */
+  paid_method: PaymentMethod | null;
+  notes_checked_at: string | null;
+  merged_into: number | null;
 }
 
 export interface OrderItem {
@@ -103,6 +117,10 @@ export interface OrderItem {
   comment: string | null;
   line_total_cents: number;
   sort_order: number;
+  portions_each: number;
+  gift_reason: GiftReason | null;
+  kitchen_plan_json: string | null;
+  packed_at: string | null;
 }
 
 /** A domain rule was broken; the message is safe to show to the customer/owner. */

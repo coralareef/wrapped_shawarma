@@ -25,6 +25,8 @@ for (const f of [
   'public/escpos.js',
   'public/printer.js',
   'public/print-orders.js',
+  'public/notes.js',
+  'public/service.js',
   'public/manifest.webmanifest',
 ]) {
   if (!existsSync(f)) fail(`missing ${f}`);

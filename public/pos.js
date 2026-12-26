@@ -28,6 +28,7 @@ const st = {
   cat: 'ALL',
   tab: 'sell',
   customer: { name: '', phone: '' },
+  regular: null, // what we know about the typed phone number
   saleRef: null,
   dash: null,
   q: '',
@@ -47,7 +48,7 @@ function h(tag, attrs, ...kids) {
     else if (k === 'checked' || k === 'disabled') el[k] = !!v;
     else el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid.nodeType ? kid : String(kid));
+  for (const kid of kids.flat(2)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid.nodeType ? kid : String(kid));
   if (tag === 'select' && attrs && attrs.value !== undefined) el.value = attrs.value;
   return el;
 }
@@ -55,7 +56,7 @@ const money = (c) => `B$${(c / 100).toFixed(2)}`;
 async function api(method, url, body) {
   const r = await fetch(url, {
     method,
-    headers: { 'X-Requested-With': 'wrapped-admin', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'X-Requested-With': 'wrapped-admin', 'X-Staff-Name': encodeURIComponent(localStorage.getItem('wrapped.staff') || ''), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
     cache: 'no-store',
   });
@@ -132,11 +133,11 @@ const mod = (code) => st.modifiers.find((m) => m.code === code);
 
 // ---------- cart ----------
 const PARTY = { CLASSIC: '10 Classic', MEATY: '10 Meaty', MIXED: 'Mixed 5 + 5' };
-const lineUnit = (l) => (item(l.item_code)?.price_cents ?? 0) + l.modifiers.reduce((s, c) => s + (mod(c)?.price_delta_cents ?? 0), 0);
-const lineDetail = (l) => [l.party_config ? PARTY[l.party_config] : '', ...l.modifiers.map((c) => mod(c)?.label ?? c), l.comment ? `“${l.comment}”` : ''].filter(Boolean).join(' · ');
+const lineUnit = (l) => (l.gift ? 0 : (item(l.item_code)?.price_cents ?? 0) + l.modifiers.reduce((s, c) => s + (mod(c)?.price_delta_cents ?? 0), 0));
+const lineDetail = (l) => [l.gift ? (l.gift === 'LOYALTY' ? 'FREE (loyalty)' : 'FREE') : '', l.party_config ? PARTY[l.party_config] : '', ...l.modifiers.map((c) => mod(c)?.label ?? c), l.comment ? `“${l.comment}”` : ''].filter(Boolean).join(' · ');
 const cartTotal = () => st.cart.reduce((s, l) => s + lineUnit(l) * l.quantity, 0);
 const cartWraps = () => st.cart.reduce((s, l) => s + (item(l.item_code)?.wrap_units ?? 0) * l.quantity, 0);
-const sameLine = (a, b) => a.item_code === b.item_code && a.party_config === b.party_config && a.comment === b.comment && [...a.modifiers].sort().join() === [...b.modifiers].sort().join();
+const sameLine = (a, b) => a.item_code === b.item_code && a.party_config === b.party_config && a.comment === b.comment && (a.gift || '') === (b.gift || '') && [...a.modifiers].sort().join() === [...b.modifiers].sort().join();
 
 function addLine(line) {
   const existing = st.cart.find((l) => sameLine(l, line));
@@ -195,6 +196,22 @@ function editLine(line) {
                 x.price_delta_cents ? ` +${money(x.price_delta_cents)}` : '',
               ),
             ),
+          )
+        : null,
+      m.category !== 'PARTY_SET'
+        ? h(
+            'label',
+            { class: 'toggle' },
+            h('input', {
+              type: 'checkbox',
+              checked: !!draft.gift,
+              onchange: (e) => {
+                draft.gift = e.target.checked ? 'COMPLIMENTARY' : undefined;
+                if (draft.gift) draft.modifiers = draft.modifiers.filter((c) => !mod(c)?.price_delta_cents);
+                paint();
+              },
+            }),
+            'Free item (B$0)',
           )
         : null,
       h('label', { class: 'field' }, 'Note for this item', h('input', { value: draft.comment, maxlength: 140, oninput: (e) => (draft.comment = e.target.value) })),
@@ -265,13 +282,14 @@ async function completeSale(pay) {
     const res = await api('POST', '/api/admin/pos/sale', {
       run_id: st.runId,
       client_ref: st.saleRef,
-      items: st.cart.map((l) => ({ item_code: l.item_code, quantity: l.quantity, modifiers: l.modifiers, party_config: l.party_config, comment: l.comment || null })),
+      items: st.cart.map((l) => ({ item_code: l.item_code, quantity: l.quantity, modifiers: l.modifiers, party_config: l.party_config, comment: l.comment || null, gift: l.gift || null })),
       customer_name: st.customer.name || undefined,
       customer_phone: st.customer.phone || undefined,
       ...pay,
     });
     st.cart = [];
     st.customer = { name: '', phone: '' };
+    st.regular = null;
     st.saleRef = null;
     showDone(res, pay.payment_method === 'CASH');
     if (loadSettings().autoCounter) {
@@ -462,7 +480,8 @@ function sellTab() {
         h('details', { class: 'cust', open: !!(st.customer.name || st.customer.phone) || undefined },
           h('summary', {}, 'Customer (optional, for WhatsApp receipt)'),
           h('input', { placeholder: 'Name', value: st.customer.name, maxlength: 60, oninput: (e) => (st.customer.name = e.target.value) }),
-          h('input', { placeholder: 'WhatsApp number', inputmode: 'tel', value: st.customer.phone, maxlength: 30, oninput: (e) => (st.customer.phone = e.target.value) }),
+          h('input', { placeholder: 'WhatsApp number', inputmode: 'tel', value: st.customer.phone, maxlength: 30, oninput: (e) => (st.customer.phone = e.target.value), onchange: lookupRegular }),
+          regularLine(),
         ),
         h('div', { class: 'row between cart-total' }, h('span', {}, `Total${wraps ? ` · ${wraps} wrap${wraps > 1 ? 's' : ''}` : ''}`), h('strong', { id: 'cart-total' }, money(total))),
         over ? h('p', { class: 'error' }, `Only ${r.left} wraps left in this run. Raise the run's capacity in the dashboard to sell more.`) : null,
@@ -475,6 +494,33 @@ function sellTab() {
         st.cart.length ? h('button', { class: 'btn ghost sm', onclick: () => confirm('Clear this sale?') && ((st.cart = []), (st.saleRef = null), render()) }, 'Clear sale') : null,
       ),
     ),
+  );
+}
+
+/** Recognise regulars by phone number while serving at the counter. */
+async function lookupRegular() {
+  st.regular = null;
+  const phone = st.customer.phone.trim();
+  if (phone) {
+    const r = await guard(() => api('GET', `/api/admin/customers/lookup?phone=${encodeURIComponent(phone)}`));
+    if (r && st.customer.phone.trim() === phone) {
+      st.regular = r;
+      if (r.customer && !st.customer.name) st.customer.name = r.customer.name;
+    }
+  }
+  render();
+}
+function regularLine() {
+  const c = st.regular && st.regular.customer;
+  if (!st.regular) return null;
+  if (!c) return h('p', { class: 'muted small' }, 'First time we see this number.');
+  const claimed = st.cart.filter((l) => l.gift === 'LOYALTY').reduce((n, l) => n + l.quantity, 0);
+  const left = c.rewards - claimed;
+  return h(
+    'div',
+    { class: 'notice small', id: 'regular' },
+    `${c.name}: ${c.stamps} wraps so far${st.regular.loyalty.enabled && c.rewards === 0 ? `, ${c.to_next} more for a free one` : ''}. `,
+    left > 0 ? h('button', { class: 'btn sm ok', id: 'use-reward', onclick: () => addLine({ item_code: 'CLASSIC_SHAWARMA', quantity: 1, modifiers: [], party_config: null, comment: '', gift: 'LOYALTY' }) }, `Give free Classic (${left} to use)`) : null,
   );
 }
 
@@ -509,9 +555,9 @@ function noRun() {
 const PAY_PILL = (o) => {
   if (o.order_status === 'CANCELLED') return ['Cancelled', 'muted'];
   if (o.payment_status === 'PAID') return ['Paid', 'ok'];
+  if (o.payment_status === 'PROOF_RECEIVED') return [`Check transfer ${money(o.total_cents)}`, 'warn'];
   if (o.payment_method === 'CASH') return [`Cash due ${money(o.total_cents)}`, 'info'];
-  if (o.payment_status === 'PROOF_RECEIVED') return ['Check payment', 'warn'];
-  return ['Unpaid', 'alert'];
+  return [`Unpaid ${money(o.total_cents)}`, 'alert'];
 };
 
 async function printOrder(id) {
@@ -527,12 +573,12 @@ function pickupsTab() {
     !q || o.order_no.toLowerCase().includes(q) || o.customer_name.toLowerCase().includes(q) || (o.pickup_code || '').includes(q) || (o.customer_phone || '').includes(q.replace(/\D/g, '') || '~');
   const waiting = orders.filter((o) => o.order_status !== 'COLLECTED' && match(o));
   const done = orders.filter((o) => o.order_status === 'COLLECTED' && match(o));
-  const act = (o, steps) => () =>
+  const act = (o, action, method) => () =>
     guard(async () => {
-      for (const s of steps) await api('POST', `/api/admin/orders/${o.id}/actions/${s}`, {});
+      await api('POST', `/api/admin/orders/${o.id}/actions/${action}`, { method: method || null });
       await loadDash();
       render();
-      toast(`${o.order_no} updated`);
+      toast(`${o.pickup_code} ${o.customer_name} updated`);
     });
   const card = (o) => {
     const [label, tone] = PAY_PILL(o);
@@ -540,19 +586,21 @@ function pickupsTab() {
     return h(
       'div',
       { class: 'pcard', 'data-order': o.order_no },
-      h('div', { class: 'row between' }, h('strong', { class: 'ono' }, o.order_no), h('span', { class: `pill ${tone}` }, label)),
-      h('div', {}, h('strong', {}, o.customer_name), ` · ${o.slot_label}`, o.bag_count > 1 ? ` · ${o.bag_count} bags` : ''),
+      h('div', { class: 'row between' }, h('span', {}, h('span', { class: 'sv-code' }, o.pickup_code), ' ', h('strong', { class: 'ono' }, o.customer_name)), h('span', { class: `pill ${tone}` }, label)),
+      h('div', { class: 'small' }, `${o.slot_label} · ${o.order_no}`, o.collector_name ? ` · for ${o.collector_name}` : '', o.bag_count > 1 ? ` · ${o.bag_count} bags` : ''),
+      o.name_clash ? h('span', { class: 'pill warn' }, 'Same name: ask for code') : null,
       h('div', { class: 'muted small' }, o.items),
       h(
         'div',
         { class: 'row wrap-row pc-actions' },
         o.order_status === 'COLLECTED'
-          ? h('button', { class: 'btn sm', onclick: act(o, ['undo_collected']) }, 'Undo collected')
+          ? h('button', { class: 'btn sm', onclick: act(o, 'undo_collected') }, 'Undo collected')
           : paid
-            ? h('button', { class: 'btn ok', onclick: act(o, ['mark_collected']) }, '✓ Collected')
-            : o.payment_method === 'CASH'
-              ? h('button', { class: 'btn ok', onclick: act(o, ['mark_paid', 'mark_collected']) }, `💵 Took ${money(o.total_cents)} · Collected`)
-              : h('button', { class: 'btn', onclick: () => confirm(`Mark ${o.order_no} as paid? Only if the transfer has arrived.`) && act(o, ['mark_paid'])() }, 'Mark paid'),
+            ? h('button', { class: 'btn ok', onclick: act(o, 'mark_collected') }, '✓ Collected')
+            : [
+                h('button', { class: 'btn ok', 'data-act': 'cash', onclick: act(o, 'pay_and_collect', 'CASH') }, `💵 Took ${money(o.total_cents)} · Collected`),
+                h('button', { class: 'btn', 'data-act': 'transfer', onclick: () => confirm(`Is ${money(o.total_cents)} from ${o.customer_name} in the bank app?`) && act(o, 'pay_and_collect', 'BANK_TRANSFER')() }, 'Transfer seen · Collected'),
+              ],
         h('button', { class: 'btn sm', onclick: () => guard(() => printOrder(o.id)) }, '🧾 Print'),
       ),
     );

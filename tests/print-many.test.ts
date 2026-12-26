@@ -33,7 +33,7 @@ async function place(runId: number, slotId: number, name: string, method: 'CASH'
       collector_type: 'SELF',
       payment_method: method,
       customer_note: null,
-      items: [{ item_code: 'MEATY_SHAWARMA', quantity: 1, modifiers: ['EXTRA_MEAT'], comment: 'cut in half' }],
+      items: [{ item_code: 'MEATY_SHAWARMA', quantity: 1, modifiers: ['EXTRA_MEAT'], comment: 'sauce on the side' }],
     },
     { source: 'WEB' },
   );
@@ -70,7 +70,7 @@ describe('print many receipts', () => {
     expect(receipts[2].admin_note).toBe('Garlic sauce only');
 
     const paper = text(buildReceipt(receipts[2].receipt, { paper: 58, qr: false, staffNote: receipts[2].admin_note }));
-    for (const s of ['PICKUP CODE', late.pickup_code, 'Late Cash', 'Meaty Shawarma', 'Extra Meat', '"cut in half"', 'CASH DUE B$7.00', 'STAFF NOTE: Garlic sauce only']) expect(paper).toContain(s);
+    for (const s of ['PICKUP CODE', late.pickup_code, 'Late Cash', 'Meaty Shawarma', 'Extra Meat', '"sauce on the side"', 'CASH DUE B$7.00', 'STAFF NOTE: Garlic sauce only']) expect(paper).toContain(s);
     expect(text(buildReceipt(receipts[2].receipt, { paper: 58, qr: false }))).not.toContain('Garlic sauce only');
     const noCode = text(buildReceipt(receipts[0].receipt, { paper: 58, qr: false }));
     expect(noCode).toContain('Pickup code: after payment');
