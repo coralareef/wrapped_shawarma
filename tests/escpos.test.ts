@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildReceipt, buildTestPage, EscPos, money, PAPER, packBits, qrRaster, rasterFromRgba, toAscii, toBase64, twoCol, wrapText } from '../public/escpos.js';
+import { buildReceipt, buildSlip, buildTestPage, EscPos, money, PAPER, packBits, qrRaster, rasterFromRgba, toAscii, toBase64, twoCol, wrapText } from '../public/escpos.js';
 
 const latin1 = (b: Uint8Array) => Array.from(b, (c) => String.fromCharCode(c)).join('');
 
@@ -122,5 +122,33 @@ describe('receipt', () => {
     const t = buildTestPage({ paper: 80 });
     expect(latin1(t)).toContain('Printer test');
     expect(toBase64(Uint8Array.from([0x1b, 0x40, 0xff]))).toBe('G0D/');
+  });
+});
+
+describe('tick lists on receipt paper', () => {
+  it('fits the paper, ticks collected orders and shows who has not paid in reverse print', () => {
+    const slip = {
+      title: 'PICKUP - Run 3',
+      sub: 'Sat, 9 Jan 2027',
+      groups: [
+        {
+          title: '12:00 PM - 1:00 PM',
+          sub: '2 orders',
+          rows: [
+            { head: '4919 Aina', done: true, strong: ['SAME NAME: phone ends 0001'], lines: ['1× Classic Shawarma (Sauce Banjir, Extra Spicy)', 'PAID'], alert: '' },
+            { head: '1601 Farid', strong: [], lines: ['5× Meaty Shawarma'], alert: 'NOT PAID B$55.00' },
+          ],
+        },
+      ],
+    };
+    for (const paper of [58, 80] as const) {
+      const text = latin1(buildSlip(slip, { paper }));
+      expect(text).toContain('[x] 4919 Aina');
+      expect(text).toContain('[ ] 1601 Farid');
+      expect(text).toContain('\x1dB\x01 NOT PAID B$55.00 \x1dB\x00');
+      expect(text.endsWith('\x1dVB\x00')).toBe(true);
+      const plain = text.replace(/\x1b[@]|\x1b[tEad][\s\S]|\x1d[B!][\s\S]/g, '');
+      for (const line of plain.split('\n').slice(0, -1)) expect(line.length).toBeLessThanOrEqual(PAPER[paper].cols);
+    }
   });
 });

@@ -251,8 +251,17 @@ serviceRoutes.get('/admin/entrance-photo', async (c) =>
 const printedAt = () => formatDateTime(new Date().toISOString());
 const box = html`<span class="tick"></span>`;
 
-function printBar(back: string, info: string, extra: unknown = '') {
-  return html`<div class="noprint label-bar"><a href="${back}">← Back</a> <strong>${info}</strong> ${extra} <button class="btn" id="print-btn">Print</button></div>`;
+/** The same list for the receipt printer (`buildSlip` in public/escpos.js turns it into printer commands). */
+interface Slip {
+  title: string;
+  sub: string;
+  groups: { title: string; sub?: string; rows: { head: string; done?: boolean; strong?: string[]; lines?: string[]; alert?: string }[] }[];
+}
+
+function printBar(back: string, info: string, extra: unknown = '', slip?: Slip) {
+  return html`<div class="noprint label-bar"><a href="${back}">← Back</a> <strong>${info}</strong> ${extra} ${
+    slip ? html`<button class="btn primary" id="slip-btn">🧾 Receipt printer</button> <button class="btn" id="print-btn">A4 printer</button> <span id="slip-msg" role="status"></span>${jsonData('slip', slip)}` : html`<button class="btn" id="print-btn">Print</button>`
+  }</div>`;
 }
 
 type ServiceOrder = Awaited<ReturnType<typeof serviceData>>['orders'][number];
@@ -277,8 +286,24 @@ serviceRoutes.get('/admin/runs/:id/checklist', async (c) => {
   const all = groups.flatMap((g) => g.orders);
   const due = (list: ServiceOrder[]) => list.filter((o) => o.payment_status !== 'PAID').reduce((n, o) => n + o.total_cents, 0);
   const sum = (list: ServiceOrder[]) => html`${plural(list.length, 'order')}${due(list) ? html` · <strong>still to pay ${formatBnd(due(list))}</strong>` : ' · all paid'}`;
+  const slip: Slip = {
+    title: `PICKUP - ${run.name}`,
+    sub: `${formatEventDate(run.event_date)}, printed ${printedAt()}`,
+    groups: groups.map((g) => ({
+      title: g.label,
+      sub: `${plural(g.orders.length, 'order')}, ${due(g.orders) ? `still to pay ${formatBnd(due(g.orders))}` : 'all paid'}`,
+      rows: g.orders.map((o) => ({
+        head: `${o.code} ${o.name}`,
+        done: o.status === 'COLLECTED',
+        strong: [o.clash ? `SAME NAME: phone ends ${o.phone_end}` : '', o.also.length ? `Also has ${o.also.join(', ')}` : ''].filter(Boolean),
+        lines: [...o.items.map(itemLine), o.collector ? `Collected by: ${o.collector}` : '', o.note ? `"${o.note}"` : '', o.admin_note ?? '', o.payment_status === 'PAID' ? 'PAID' : ''].filter(Boolean),
+        alert: o.payment_status === 'PAID' ? '' : `${o.payment_status === 'PROOF_RECEIVED' ? 'CHECK TRANSFER' : 'NOT PAID'} ${formatBnd(o.total_cents)}`,
+      })),
+    })),
+  };
   return c.html(
     page({
+      modules: ['/paper-print.js'],
       title: `Pickup checklist — ${run.name}`,
       noindex: true,
       bodyClass: 'print paper',
@@ -287,6 +312,7 @@ serviceRoutes.get('/admin/runs/:id/checklist', async (c) => {
         `/admin/service?run=${run.id}&view=checklist`,
         plural(all.length, 'order'),
         html`${[null, ...data.slots].map((s) => html`<a class="chip ${(s?.id ?? null) === only ? 'on' : ''}" href="/admin/runs/${run.id}/checklist${s ? `?slot=${s.id}` : ''}">${s?.label ?? 'All times'}</a>`)}`,
+        slip,
       )}
 <table class="cl">
 <thead>
@@ -330,13 +356,37 @@ serviceRoutes.get('/admin/runs/:id/kitchen', async (c) => {
   const { slots, batches, totals, orders, hints } = await serviceData(c.env.DB, run);
   const used = Object.entries(hints).filter(([label]) => batches.some((b) => b.options.includes(label)));
   const groups = slots.map((s) => ({ ...s, batches: batches.filter((b) => b.slot_id === s.id), orders: orders.filter((o) => o.slot_id === s.id && o.status === 'PLACED') })).filter((g) => g.orders.length);
+  const alsoPack = (g: (typeof groups)[number]) => {
+    const other = new Map<string, number>();
+    for (const o of g.orders) for (const i of o.items) if (!/Shawarma/i.test(i.name)) other.set(i.name, (other.get(i.name) ?? 0) + i.qty);
+    return [...other].map(([n, q]) => `${q}× ${n}`).join(', ');
+  };
+  const forCodes = (b: Batch) => b.orders.map((o) => `${o.code}${b.orders.length > 1 || o.qty > 1 ? ` ×${o.qty}` : ''}`).join(', ');
+  const slip: Slip = {
+    title: `KITCHEN - ${run.name}`,
+    sub: `${formatEventDate(run.event_date)}, printed ${printedAt()}`,
+    groups: groups.map((g) => ({
+      title: g.label,
+      sub: `${g.batches.reduce((n, b) => n + b.qty, 0)} to make`,
+      rows: [
+        ...g.batches.map((b) => ({
+          head: `${b.qty} x ${VARIANT_LABEL[b.variant]}`,
+          strong: [b.options.join(', '), b.note ? `"${b.note}"` : '', b.custom ? `Write: ${b.mark}` : ''].filter(Boolean),
+          lines: [`For ${forCodes(b)}`],
+          alert: b.check ? 'CHECK NOTE FIRST' : '',
+        })),
+        ...(alsoPack(g) ? [{ head: 'Also pack', lines: [alsoPack(g)] }] : []),
+      ],
+    })),
+  };
   return c.html(
     page({
+      modules: ['/paper-print.js'],
       title: `Kitchen sheet — ${run.name}`,
       noindex: true,
       bodyClass: 'print paper',
       scripts: ['/print.js'],
-      body: html`${printBar(`/admin/service?run=${run.id}&view=kitchen`, 'Kitchen sheet')}
+      body: html`${printBar(`/admin/service?run=${run.id}&view=kitchen`, 'Kitchen sheet', '', slip)}
 <table class="cl kitchen-sheet">
 <thead>
 <tr class="cl-title"><th colspan="4"><div class="row between"><span>KITCHEN · ${run.name} · ${formatEventDate(run.event_date)}</span><small>Printed ${printedAt()}</small></div></th></tr>
@@ -344,8 +394,7 @@ serviceRoutes.get('/admin/runs/:id/kitchen', async (c) => {
 ${used.length ? html`<tr><th colspan="4" class="cl-key">${used.map(([label, hint]) => html`<div><b>${label}</b> = ${hint}</div>`)}</th></tr>` : ''}
 </thead>
 ${groups.map((g) => {
-  const other = new Map<string, number>();
-  for (const o of g.orders) for (const i of o.items) if (!/Shawarma/i.test(i.name)) other.set(i.name, (other.get(i.name) ?? 0) + i.qty);
+  const other = alsoPack(g);
   return html`<tbody>
 <tr class="cl-slot"><td colspan="4">${g.label} <small>${g.batches.reduce((n, b) => n + b.qty, 0)} to make</small></td></tr>
 ${g.batches.map(
@@ -353,10 +402,10 @@ ${g.batches.map(
 <td class="cl-n">${box}</td>
 <td class="cl-code">${b.qty}</td>
 <td class="cl-name"><strong>${batchTitle(b)}</strong>${b.custom ? html` <span class="cl-mark">write ${b.mark}</span>` : ''}${b.check ? html`<br><b class="flag">CHECK FIRST: “${b.check}”</b>` : ''}</td>
-<td class="cl-for">${b.orders.map((o) => `${o.code}${b.orders.length > 1 || o.qty > 1 ? ` ×${o.qty}` : ''}`).join(', ')}</td>
+<td class="cl-for">${forCodes(b)}</td>
 </tr>`,
 )}
-${other.size ? html`<tr><td class="cl-n">${box}</td><td colspan="3">Also pack: ${[...other].map(([n, q]) => `${q}× ${n}`).join(', ')}</td></tr>` : ''}
+${other ? html`<tr><td class="cl-n">${box}</td><td colspan="3">Also pack: ${other}</td></tr>` : ''}
 </tbody>`;
 })}
 </table>
@@ -420,13 +469,19 @@ serviceRoutes.get('/admin/prep-list', async (c) => {
   const { prep_list } = await loadSettings(c.env.DB);
   const run = await getRun(c.env.DB, Number(c.req.query('run')) || 0);
   const lines = prep_list.split('\n').map((l) => l.trim()).filter(Boolean);
+  const slip: Slip = { title: `PREP${run ? ` - ${run.name}` : ''}`, sub: run ? formatEventDate(run.event_date) : '', groups: [] };
+  for (const l of lines) {
+    if (l.startsWith('#') || !slip.groups.length) slip.groups.push({ title: l.startsWith('#') ? l.replace(/^#+\s*/, '') : 'Before you start', rows: [] });
+    if (!l.startsWith('#')) slip.groups.at(-1)!.rows.push({ head: l });
+  }
   return c.html(
     page({
+      modules: ['/paper-print.js'],
       title: 'Prep checklist',
       noindex: true,
       bodyClass: 'print paper',
       scripts: ['/print.js'],
-      body: html`${printBar('/admin', 'Prep checklist (edit it in Dashboard → Settings)')}
+      body: html`${printBar('/admin', 'Prep checklist (edit it in Dashboard → Settings)', '', slip)}
 <div class="prep"><h1>PREP${run ? html` · ${run.name} · ${formatEventDate(run.event_date)}` : ''}</h1>
 <div class="prep-cols">${lines.map((l) => (l.startsWith('#') ? html`<h2>${l.replace(/^#+\s*/, '')}</h2>` : html`<div class="prep-line">${box} <span>${l}</span></div>`))}</div></div>`,
     }),

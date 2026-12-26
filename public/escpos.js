@@ -242,6 +242,32 @@ export function buildReceipt(r, opts = {}) {
   return p.cut().bytes();
 }
 
+/**
+ * A list to tick with a pen (pickup checklist, kitchen sheet, prep list) on receipt paper.
+ * slip: { title, sub, groups: [{ title, sub?, rows: [{ head, done?, strong?: string[], lines?: string[], alert? }] }] }
+ */
+export function buildSlip(slip, opts = {}) {
+  const p = new EscPos(opts.paper ?? 58);
+  const cols = p.cols;
+  const indented = (s) => wrapText(s, cols - 4).map((l) => `    ${l}`);
+  p.align('center').bold(true).lines(wrapText(slip.title, cols)).bold(false).lines(wrapText(slip.sub, cols)).align('left');
+  for (const g of slip.groups) {
+    p.rule('=');
+    if (g.title) p.bold(true).lines(wrapText(g.title, cols)).bold(false);
+    if (g.sub) p.lines(wrapText(g.sub, cols));
+    g.rows.forEach((r, i) => {
+      if (i === 0 || r.lines || r.strong) p.rule();
+      const [first, ...rest] = wrapText(r.head, cols - 4);
+      p.bold(true).line(`${r.done ? '[x]' : '[ ]'} ${first}`).lines(rest.map((l) => `    ${l}`));
+      for (const s of r.strong ?? []) p.lines(indented(s));
+      p.bold(false);
+      for (const s of r.lines ?? []) p.lines(indented(s));
+      if (r.alert) p.text('    ').bold(true).invert(true).text(` ${r.alert} `).invert(false).bold(false).line();
+    });
+  }
+  return p.rule('=').cut().bytes();
+}
+
 export function buildTestPage(opts = {}) {
   const p = new EscPos(opts.paper ?? 58);
   p.align('center');

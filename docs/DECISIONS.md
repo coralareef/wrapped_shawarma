@@ -26,6 +26,14 @@ Dated record of choices that change behaviour. Newest first within each date.
     a paid extra and block it on Party Sets), sauce dose and raw-chicken conversion (nothing measured yet), automatic
     expiry (owner's decision of 2026-12-07 stands), changing a customer's private link, public queue TV, arrival scanner.
 
+## 2026-12-27 — receipt printer for everything on run day
+
+54. **Banjir stays B$1**, confirmed by the owner.
+55. **Checklist, kitchen sheet and prep list also print on the receipt printer.** The server builds one list for both, so paper
+    and slip always match. A4 stays as the second button.
+56. **One printer connection per device.** The browser gives a printer to a single tab, so other Wrapped tabs hand their prints
+    to the tab that has it (the Till). A USB cable also reconnects by itself after a restart; Bluetooth may ask once.
+
 ## 2026-12-26 — owner's answers after the demo (replaces parts of 42, 43, 45)
 
 46. **Loyalty reward = a garlic tub, never a wrap.** Still 3 runs, first 2 circles crossed off, off until switched on.

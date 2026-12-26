@@ -23,7 +23,8 @@ Cloudflare Workers + D1 (SQLite) + Hono + Zod + TypeScript. Server-rendered HTML
   (`/admin/runs/:id/checklist|kitchen|stickers`, `/admin/prep-list`), regulars, settings, entrance photo
 - `public/shop.js` (shop + admin manual order), `public/admin.js`, `public/order.js`, `public/app.css`
 - Till + printing: `/admin/pos` → `public/pos.js` (ES module); `public/escpos.js` (receipt → ESC/POS bytes, pure,
-  tested in `tests/escpos.test.ts`); `public/printer.js` (BLE / USB / RawBT / print-dialog + auto-print station);
+  tested in `tests/escpos.test.ts`); `public/printer.js` (BLE / USB / RawBT / print-dialog + auto-print station; tabs share one connection over BroadcastChannel);
+  `public/paper-print.js` (checklist / kitchen / prep list on receipt paper, `buildSlip`);
   `src/domain/receipt.ts` (server-built receipt model); `/api/admin/pos/sale`, `/api/admin/print-feed`;
   `/admin/print?run=` → `public/print-orders.js` (tick + print many receipts, read-only)
 - `public/brand/` logos/icons, `public/fonts/` Cooper\* + Montserrat (OFL), `public/vendor/qrcode.js` (MIT), `public/manifest.webmanifest`

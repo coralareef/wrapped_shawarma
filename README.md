@@ -67,6 +67,12 @@ during a Run; the screen is kept awake.
 **Print many receipts at once:** dashboard **Orders → 🖨 Print receipts** (or Till → **Pickups**). Filter by pickup time,
 tick orders, print. Each has the pickup code (unpaid transfers get it once you mark them paid). Works on a phone too.
 
+**Lists on receipt paper:** the pickup checklist, kitchen sheet and prep list have a **🧾 Receipt printer** button, so no
+A4 printer is needed on run day. (Wrap stickers and bag labels still need A4; writing the marker code replaces stickers.)
+
+**Connect once:** keep the Till open and connect the printer there. The dashboard and the lists, opened in another tab on
+the same tablet, print through it.
+
 ### Which printer setting to choose
 
 | Your printer | Choose | Taps per receipt |

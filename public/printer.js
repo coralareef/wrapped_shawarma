@@ -4,7 +4,7 @@
 //  - RawBT app (classic Bluetooth printers)              -> one tap per print (Android rule)
 //  - System print dialog (any printer Android can see)  -> one tap + dialog
 // Settings live in this tablet's localStorage.
-import { buildReceipt, buildTestPage, PAPER, rasterFromRgba, toBase64 } from './escpos.js';
+import { buildReceipt, buildSlip, buildTestPage, PAPER, rasterFromRgba, toBase64 } from './escpos.js';
 
 const SETTINGS_KEY = 'wrapped.printer.settings';
 const DEFAULTS = {
@@ -49,8 +49,70 @@ const listeners = new Set();
 const emit = () => listeners.forEach((fn) => fn(status()));
 export const onPrinterChange = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 
-const conn = { kind: null, name: '', ble: null, bleDevice: null, usb: null, usbEp: 0, busy: Promise.resolve() };
+const conn = { shared: '', kind: null, name: '', ble: null, bleDevice: null, usb: null, usbEp: 0, busy: Promise.resolve() };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- One connection for the whole device ----------
+// The browser gives a printer to one tab. The other Wrapped tabs (dashboard, checklist...) hand their prints to that
+// tab, so the printer is connected once, in the Till, and not again on every page.
+const TAB = Math.random().toString(36).slice(2);
+const bus = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('wrapped-printer');
+const replies = new Map();
+const own = () => !!conn.kind && conn.kind === loadSettings().connection;
+
+/** Sends a message to the other tabs and waits for the first answer (null = nobody answered in time). */
+function ask(msg, ms) {
+  if (!bus) return Promise.resolve(null);
+  const id = `${TAB}.${Math.random().toString(36).slice(2)}`;
+  return new Promise((resolve) => {
+    const finish = (r) => (clearTimeout(timer), replies.delete(id), resolve(r));
+    const timer = setTimeout(() => finish(null), ms);
+    replies.set(id, finish);
+    bus.postMessage({ ...msg, id, from: TAB });
+  });
+}
+async function findShared() {
+  const r = await ask({ type: 'who' }, 400);
+  conn.shared = r ? r.name : '';
+  return r;
+}
+/** This tab gained or lost its printer: redraw here and let the other tabs look again. */
+function changed() {
+  emit();
+  bus?.postMessage({ type: 'changed' });
+}
+if (bus) {
+  bus.onmessage = async ({ data: m }) => {
+    if (m.type === 'who') {
+      if (own()) bus.postMessage({ type: 'reply', id: m.id, tab: TAB, name: conn.name });
+    } else if (m.type === 'print' && m.to === TAB) {
+      let error = '';
+      try {
+        if (!own()) throw new Error('Printer not connected. Open the Till and connect it.');
+        await writeOwn(m.bytes);
+      } catch (e) {
+        error = e.message;
+      }
+      bus.postMessage({ type: 'reply', id: m.id, error });
+    } else if (m.type === 'changed') {
+      if (!own()) findShared().then(emit);
+    } else if (m.type === 'reply') {
+      replies.get(m.id)?.(m);
+    }
+  };
+}
+/** Short waits that stay short when this tab is in the background (browsers stretch timers there to a second). */
+async function pause(ms) {
+  if (!document.hidden) return sleep(ms);
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
+    await new Promise((r) => {
+      const c = new MessageChannel();
+      c.port1.onmessage = () => (c.port1.close(), r());
+      c.port2.postMessage(0);
+    });
+  }
+}
 
 export function support() {
   return {
@@ -63,12 +125,12 @@ export function support() {
 export function status() {
   const s = loadSettings();
   if (s.connection === 'bluetooth' || s.connection === 'usb') {
-    const connected = conn.kind === s.connection;
+    const connected = own() || !!conn.shared;
     return {
       connection: s.connection,
       connected,
       auto: connected,
-      label: connected ? `${s.connection === 'usb' ? 'USB' : 'Bluetooth'}: ${conn.name || 'printer'}` : `${s.connection === 'usb' ? 'USB' : 'Bluetooth'} printer not connected`,
+      label: connected ? `${s.connection === 'usb' ? 'USB' : 'Bluetooth'}: ${(own() ? conn.name : conn.shared) || 'printer'}` : `${s.connection === 'usb' ? 'USB' : 'Bluetooth'} printer not connected`,
     };
   }
   if (s.connection === 'rawbt') return { connection: 'rawbt', connected: true, auto: false, label: 'RawBT app (tap to print)' };
@@ -100,13 +162,13 @@ async function bleAttach(device) {
       if (conn.bleDevice !== device) return;
       conn.kind = null;
       conn.ble = null;
-      emit();
+      changed();
       // Printers sleep / walk out of range: try to come back quietly.
       for (let i = 0; i < 5 && conn.bleDevice === device && !conn.ble; i++) {
         await sleep(3000 * (i + 1));
         try {
           await bleAttach(device);
-          emit();
+          changed();
         } catch {
           /* keep trying */
         }
@@ -124,7 +186,7 @@ async function bleWrite(bytes) {
     const part = bytes.subarray(i, i + size);
     if (noResp) {
       await ch.writeValueWithoutResponse(part);
-      if (!fast || i % (size * 8) === 0) await sleep(fast ? 8 : 4);
+      if (!fast || i % (size * 8) === 0) await pause(fast ? 8 : 4);
     } else {
       await (ch.writeValueWithResponse ? ch.writeValueWithResponse(part) : ch.writeValue(part));
     }
@@ -162,7 +224,7 @@ if (typeof navigator !== 'undefined' && navigator.usb) {
     if (e.device === conn.usb) {
       conn.kind = null;
       conn.usb = null;
-      emit();
+      changed();
     }
   });
   navigator.usb.addEventListener('connect', () => reconnect());
@@ -171,6 +233,7 @@ if (typeof navigator !== 'undefined' && navigator.usb) {
 /** Needs a tap (the browser shows its device picker). */
 export async function connect() {
   const s = loadSettings();
+  if (await findShared()) return emit(), status(); // another Wrapped tab already has it
   if (s.connection === 'bluetooth') {
     if (!support().bluetooth) throw new Error('This browser has no Bluetooth printing. Use Chrome on Android, or choose RawBT.');
     const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
@@ -180,13 +243,15 @@ export async function connect() {
     const device = await navigator.usb.requestDevice({ filters: [] });
     await usbAttach(device);
   }
-  emit();
+  changed();
   return status();
 }
 
 /** Quietly reconnects a printer this tablet already allowed (no tap needed where the browser supports it). */
 export async function reconnect() {
   const s = loadSettings();
+  if (s.connection !== 'bluetooth' && s.connection !== 'usb') return status();
+  if (own() || (await findShared())) return emit(), status();
   try {
     if (s.connection === 'usb' && navigator.usb && !conn.usb) {
       const [device] = await navigator.usb.getDevices();
@@ -205,7 +270,8 @@ export async function reconnect() {
   } catch {
     /* stays disconnected; the chip offers "Connect" */
   }
-  emit();
+  if (own()) changed();
+  else emit();
   return status();
 }
 
@@ -220,8 +286,8 @@ export async function disconnect() {
   } catch {
     /* ignore */
   }
-  Object.assign(conn, { kind: null, name: '', ble: null, usb: null });
-  emit();
+  Object.assign(conn, { shared: '', kind: null, name: '', ble: null, usb: null });
+  changed();
 }
 
 // ---------- Logo ----------
@@ -264,6 +330,13 @@ function openUrl(url) {
   window.location.href = url;
 }
 
+/** One print at a time, in order, on the printer this tab holds. */
+async function writeOwn(bytes) {
+  const job = conn.busy.then(() => (conn.kind === 'usb' ? usbWrite(bytes) : bleWrite(bytes)));
+  conn.busy = job.catch(() => {});
+  await job;
+}
+
 /** Sends raw bytes to the selected printer. RawBT/print dialog must be called from a tap. */
 async function sendBytes(bytes) {
   const s = loadSettings();
@@ -272,14 +345,13 @@ async function sendBytes(bytes) {
     return;
   }
   if (s.connection === 'bluetooth' || s.connection === 'usb') {
-    if (conn.kind !== s.connection) {
-      await reconnect();
-      if (conn.kind !== s.connection) throw new Error('Printer not connected. Tap the printer button to connect.');
-    }
-    // One print at a time, in order.
-    const job = conn.busy.then(() => (conn.kind === 'usb' ? usbWrite(bytes) : bleWrite(bytes)));
-    conn.busy = job.catch(() => {});
-    await job;
+    if (!own()) await reconnect();
+    if (own()) return writeOwn(bytes);
+    const holder = await findShared();
+    if (!holder) throw new Error('Printer not connected. Open the Till and connect it.');
+    const r = await ask({ type: 'print', to: holder.tab, bytes }, 120000);
+    if (!r) throw new Error('No answer from the Till. Check the paper before you print again.');
+    if (r.error) throw new Error(r.error);
     return;
   }
   throw new Error('Use the receipt page to print with the print dialog.');
@@ -353,6 +425,11 @@ export async function printTestPage() {
     return;
   }
   await sendBytes(buildTestPage({ paper: s.paper, logo: s.logo ? await logoFor(s.paper) : null }));
+}
+
+/** A tick list (checklist, kitchen sheet, prep list) on receipt paper. */
+export async function printSlip(slip) {
+  await sendBytes(buildSlip(slip, { paper: loadSettings().paper }));
 }
 
 // ---------- Chime ----------

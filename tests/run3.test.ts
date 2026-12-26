@@ -378,6 +378,9 @@ describe('paper matches the screen', () => {
     expect(at.every((x: number, i: number) => x > 0 && (i === 0 || x > at[i - 1]))).toBe(true); // same people, same order
     for (const s of ['Zul &lt;b&gt;', 'CHECK TRANSFER', 'PAID ✓', `SAME NAME: phone ends ${paid.customer_phone.slice(-4)}`, 'Extra Spicy', 'Printed ']) expect(paper).toContain(s);
     expect(paper).toMatch(/NOT PAID B\$\d+\.\d\d/);
+    // The receipt printer gets the same people in the same order.
+    const slip = JSON.parse(paper.match(/id="slip">([\s\S]*?)<\/script>/)![1]);
+    expect(slip.groups.flatMap((g: { rows: { head: string }[] }) => g.rows.map((r) => r.head.slice(0, 4)))).toEqual(live.orders.map((o: { code: string }) => o.code));
     expect(paper).not.toContain('Cancelled Person');
     expect(paper).not.toMatch(/\bbags?\b/i);
     expect((await call('GET', `/admin/runs/${runId}/checklist?slot=${slotIds[0]}`)).text).toContain('Extra Spicy');

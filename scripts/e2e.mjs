@@ -370,6 +370,24 @@ try {
   assert(many.split('WRAPPED').length === 3, 'only the ticked receipts printed');
   assert((await till.locator('.pr-row.done').count()) === 2, 'printed orders are marked');
 
+  step('receipt printer: other pages print through the tab that has the printer, nothing to connect again');
+  const other = await tab.newPage();
+  other.on('pageerror', (e) => errors.push('other: ' + e.message));
+  const printRun = new URL(till.url()).searchParams.get('run');
+  for (const [path, title] of [[`/admin/runs/${printRun}/checklist`, 'PICKUP - '], [`/admin/runs/${printRun}/kitchen`, 'KITCHEN - '], [`/admin/prep-list?run=${printRun}`, 'PREP - ']]) {
+    await till.evaluate(() => (window.__printed.length = 0));
+    await other.goto(BASE + path);
+    await other.click('#slip-btn');
+    await other.waitForSelector('#slip-msg:has-text("Sent to the receipt printer")', { timeout: 30000 });
+    assert((await printedText()).includes(title), `${title}came out of the receipt printer`);
+  }
+  const orderId = await other.evaluate(async (id) => (await (await fetch(`/api/admin/runs/${id}/receipts.json`, { headers: { 'X-Requested-With': 'wrapped-admin' } })).json()).receipts[0].receipt.order_id, printRun);
+  await other.goto(`${BASE}/admin#order-${orderId}`);
+  await till.evaluate(() => (window.__printed.length = 0));
+  await other.click('#print-order');
+  await till.waitForFunction(() => String.fromCharCode(...window.__printed).includes('See you next run'), null, { timeout: 30000 });
+  await other.close();
+
   step('till: dashboard shows the counter sale');
   await admin.goto(`${BASE}/admin`);
   await admin.getByRole('button', { name: /^All/ }).click();

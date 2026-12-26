@@ -687,7 +687,7 @@ function printerTab() {
     h('section', { class: 'card' },
       h('h2', {}, 'How is the printer connected?'),
       opt('bluetooth', 'Bluetooth printer (BLE)', 'Prints by itself — online orders print as they arrive. Most new 58/80 mm Bluetooth printers.', sup.bluetooth),
-      opt('usb', 'USB cable', 'Printer plugged into the tablet (USB-C OTG adapter). Prints by itself.', sup.usb),
+      opt('usb', 'USB cable', 'Easiest. Plug it into the tablet (USB-C OTG adapter), allow it once, and it connects by itself every time.', sup.usb),
       opt('rawbt', 'RawBT app (older Bluetooth printers)', 'Install “RawBT” from the Play Store and pair the printer there. Each print needs one tap.'),
       opt('browser', 'Android print dialog', 'Any printer Android can print to (Wi-Fi printers, printer apps). Each print needs one tap.'),
       h(
