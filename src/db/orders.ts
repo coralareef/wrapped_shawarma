@@ -317,7 +317,7 @@ export async function createOrder(
         const left = Math.max(freshSlot.capacity_wraps - freshSlot.booked_wraps, 0);
         throw new DomainError('SLOT_FULL', `The ${freshSlot.label} slot only has ${left} wraps left. Please pick another time.`, 409);
       }
-      if (freeWraps > 0) throw new DomainError('NO_REWARD', 'This customer has no free wrap to claim.', 409);
+      if (freeWraps > 0) throw new DomainError('NO_REWARD', 'This customer has no reward to claim.', 409);
       throw new DomainError('CAPACITY', 'Not enough capacity for this order.', 409);
     }
     throw e;
@@ -630,7 +630,7 @@ export async function updateOrderDetails(db: D1Database, orderId: number, patch:
 }
 
 /**
- * Adds one free item to an order that is already in (birthday wrap, loyalty reward). It costs nothing but still
+ * Adds one free item to an order that is already in (birthday wrap, loyalty tub). It costs nothing but still
  * takes a wrap and chicken, and shows up on the kitchen screen, stickers and packing list like any other item.
  */
 export async function addGift(
@@ -682,7 +682,7 @@ export async function addGift(
     if (fresh?.order_status !== 'PLACED') throw new DomainError('BAD_TRANSITION', 'Free items can only be added before the order is ready.', 409);
     if (reason === 'LOYALTY') {
       const left = await db.prepare(`SELECT ${rewardsLeftSql('?1', loyalty.runs)} AS n`).bind(fresh.customer_phone).first<{ n: number }>();
-      if ((left?.n ?? 0) < 1) throw new DomainError('NO_REWARD', 'This customer has no free wrap to claim.', 409);
+      if ((left?.n ?? 0) < 1) throw new DomainError('NO_REWARD', 'This customer has no reward to claim.', 409);
     }
     throw new DomainError('CAPACITY', 'No room left for another wrap in this run or pickup time.', 409);
   }

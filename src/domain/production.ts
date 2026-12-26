@@ -20,6 +20,15 @@ export interface MakePart extends PlanPart {
   note: string;
 }
 
+/**
+ * The marker code for a wrap: C, M or R, then the first letters of each custom.
+ * Meaty, Extra Spicy, Sauce Banjir = "M ES SB". A "!" means there is a note to read.
+ */
+export function wrapMark(variant: Variant, labels: string[], note: boolean): string {
+  const initials = (l: string) => l.split(/\s+/).map((w) => w[0] ?? '').join('').toUpperCase();
+  return [variant[0], ...labels.map(initials), note ? '!' : ''].filter(Boolean).join(' ');
+}
+
 export function parseCodes(json: string): string[] {
   try {
     const v = JSON.parse(json) as unknown;
@@ -111,6 +120,8 @@ export interface Batch {
   slot_id: number;
   variant: Variant;
   options: string[];
+  /** What to write on the wrap with a marker, so packing can match it. */
+  mark: string;
   note: string;
   /** Anything that is not a plain Classic / Meaty / bowl. */
   custom: boolean;
@@ -154,6 +165,7 @@ export function buildBatches(
           slot_id: order.slot_id,
           variant: p.variant,
           options: codes.map((c) => label.get(c)?.label ?? c),
+          mark: wrapMark(p.variant, codes.map((c) => label.get(c)?.label ?? c), !!check || !!p.note),
           note: p.note,
           custom: !!check || codes.length > 0 || !!p.note,
           check,
@@ -184,7 +196,8 @@ export interface PlanTotals {
   /** Item names counted at the wrap weight because their own portion was never weighed. */
   grams_assumed_for: string[];
   banjir_mains: number;
-  extra_garlic_mains: number;
+  /** Tubs sold, plus the one inside every Party Set. */
+  garlic_tubs: number;
   gifts: number;
 }
 
@@ -195,7 +208,7 @@ export function planTotals(orders: Pick<Order, 'id' | 'order_status'>[], items: 
   const active = new Set(orders.filter((o) => o.order_status !== 'CANCELLED').map((o) => o.id));
   const grams = new Map(menu.map((m) => [m.code, m.cooked_grams ?? null]));
   const assumed = new Set<string>();
-  const t: PlanTotals = { mains: 0, stickers: 0, chicken_portions: 0, cooked_grams: 0, grams_assumed_for: [], banjir_mains: 0, extra_garlic_mains: 0, gifts: 0 };
+  const t: PlanTotals = { mains: 0, stickers: 0, chicken_portions: 0, cooked_grams: 0, grams_assumed_for: [], banjir_mains: 0, garlic_tubs: 0, gifts: 0 };
   for (const i of items) {
     if (!active.has(i.order_id)) continue;
     const mains = i.quantity * i.wrap_units_each;
@@ -211,7 +224,7 @@ export function planTotals(orders: Pick<Order, 'id' | 'order_status'>[], items: 
     }
     const codes = parseCodes(i.modifiers_json);
     if (codes.includes('SAUCE_BANJIR')) t.banjir_mains += mains;
-    if (codes.includes('EXTRA_GARLIC')) t.extra_garlic_mains += mains;
+    if (i.item_code === 'GARLIC_SAUCE_TUB' || i.category === 'PARTY_SET') t.garlic_tubs += i.quantity;
   }
   t.grams_assumed_for = [...assumed];
   return t;

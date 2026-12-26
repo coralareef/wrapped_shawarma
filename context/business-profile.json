@@ -161,6 +161,7 @@
     {
       "code": "EXTRA_GARLIC",
       "label": "Extra Garlic Sauce",
+      "replaced_by": "GARLIC_SAUCE_TUB",
       "price_delta_cents": 100,
       "conflicts_with": []
     },
@@ -207,6 +208,7 @@
       "code": "SAUCE_BANJIR",
       "label": "Sauce Banjir",
       "price_delta_cents": 100,
+      "party_set_ok": true,
       "conflicts_with": []
     }
   ],

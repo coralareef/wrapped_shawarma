@@ -126,7 +126,7 @@ try {
   assert(!(await wide(door)), 'pickup list fits a phone');
   await shot(door, 'c1-pickup');
   await door.fill('.search', 'aina');
-  assert((await door.locator('.sv-pick').count()) === 2 && (await door.locator('text=same name: ask for code').count()) === 2, 'both Ainas ask for the code');
+  assert((await door.locator('.sv-pick').count()) === 2 && (await door.locator('text=same name: phone ends').count()) === 2, 'both Ainas show the end of their phone number');
   await door.locator('.sv-pick', { hasText: 'Aina Sample' }).getByRole('button', { name: 'Paid cash + collected' }).dblclick();
   await door.waitForSelector('.toast:has-text("collected")');
   let o = (await service()).orders.find((x) => x.name === 'Aina Sample');
@@ -190,7 +190,6 @@ try {
   step('paper: A4 pages');
   for (const [name, path] of [
     ['checklist', `/admin/runs/${run.id}/checklist`],
-    ['checklist-items', `/admin/runs/${run.id}/checklist?items=1`],
     ['kitchen-sheet', `/admin/runs/${run.id}/kitchen`],
     ['stickers', `/admin/runs/${run.id}/stickers`],
     ['labels', `/admin/runs/${run.id}/labels`],
@@ -199,7 +198,7 @@ try {
     await desk.goto(BASE + path);
     assert(!/\bnull\b|undefined|\[object/.test(await desk.locator('body').innerText()), `${name}: clean text`);
     const pdf = await desk.pdf({ format: 'A4', printBackground: false });
-    if (name === 'checklist-items') assert((await desk.locator('body').innerText()).includes('4 CLASSIC, 1 CLASSIC · No Pickles'), 'the split is on the paper');
+    if (name === 'checklist') assert((await desk.locator('body').innerText()).includes('4 CLASSIC, 1 CLASSIC · No Pickles'), 'the split is on the paper');
     // innerText leaves out hidden text, so in print mode it shows what really lands on the paper.
     await desk.emulateMedia({ media: 'print' });
     assert((await desk.locator('body').innerText()).trim().length > 60, `${name}: the printed page is not blank`);

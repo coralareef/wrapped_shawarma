@@ -11,8 +11,8 @@ so it keeps working when your laptop is off. No monthly SaaS fee, no Meta/WhatsA
 **Customer** (phone browser, from your Instagram bio / WhatsApp link):
 
 1. Opens the shop → sees **"X WRAPS LEFT!"** (live), the menu and prices.
-2. Adds items. Wraps can be customised (Extra Meat +$2, Extra Garlic +$1, Sauce Banjir +$1, No Pickles, spice level, note).
-   Party Sets: choose 10 Classic / 10 Meaty / Mixed.
+2. Adds items. Wraps can be customised (Extra Meat +$2, Sauce Banjir +$1, garlic tub +$1, No Pickles, spice level, note).
+   Party Sets: choose 10 Classic / 10 Meaty / Mixed. Banjir on a set is +$10.
 3. Checkout: name, WhatsApp number, pickup time (only slots with room are selectable), who collects
    (me / friend / driver), payment (bank transfer or cash on pickup) → **Place order**.
 4. Gets their own order page (secret link) with:

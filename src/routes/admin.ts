@@ -28,7 +28,7 @@ import { buildReceiptModel, type ReceiptModel } from '../domain/receipt';
 import { DomainError, type Order, type OrderItem, type Run, type Slot } from '../domain/types';
 import { CAT_LOGO, formatDateTime, formatEventDate, jsonData, page } from '../views/layout';
 import { ADMIN_COOKIE, adminConfigured, requireAdmin, safeEqual, sessionValue, staffName } from './auth';
-import { errorResponse, imageResponse, publicConfig, runView, slotView } from './public';
+import { errorResponse, imageResponse, modifierView, publicConfig, runView, slotView } from './public';
 import { cartLineSchema, orderBodySchema, parseJson } from './schemas';
 
 export const adminRoutes = new Hono<AppEnv>();
@@ -129,7 +129,7 @@ ${jsonData('shop-data', {
     allow_modifiers: !!m.allow_modifiers,
     available: true,
   })),
-  modifiers: modifiers.map((m) => ({ code: m.code, label: m.label, price_delta_cents: m.price_delta_cents, group: m.exclusive_group, hint: m.hint ?? null })),
+  modifiers: modifiers.filter((m) => m.is_available).map(modifierView),
   config: publicConfig(c.env),
   submit_url: '/api/admin/orders',
 })}`,
@@ -434,7 +434,10 @@ export async function orderDetail(env: Env, origin: string, id: number) {
           .then((r) => r.results)
       : [],
   ]);
-  const customer = await customerByPhone(env.DB, order.customer_phone, settings.loyalty);
+  const [customer, photo] = await Promise.all([
+    customerByPhone(env.DB, order.customer_phone, settings.loyalty),
+    env.DB.prepare("SELECT 1 FROM site_images WHERE key = 'entrance'").first().then((r) => !!r),
+  ]);
   const walkIn = slots.some((s) => s.id === order.slot_id && s.kind === 'WALK_IN');
   const orderUrl = `${origin}/o/${order.public_token}`;
   const msg = ownerToCustomerText({
@@ -448,6 +451,8 @@ export async function orderDetail(env: Env, origin: string, id: number) {
     mapsUrl: env.PICKUP_MAPS_URL,
     instagram: env.INSTAGRAM_HANDLE,
     regular: customer,
+    directions: settings.directions,
+    hasPhoto: photo,
   });
   return {
     order: { ...order, public_token: undefined, slot_label: slot?.label ?? '', phone_display: order.customer_phone ? displayPhone(order.customer_phone) : '' },

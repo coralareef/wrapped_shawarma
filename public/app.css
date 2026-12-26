@@ -395,8 +395,7 @@ body.service > #service-root > .search { display: block; width: calc(100% - 1.4r
 .sv-item .note { display: block; }
 .sv-act { display: flex; flex-wrap: wrap; gap: .5rem; }
 .sv-act .btn.big { flex: 1 1 200px; }
-.sv-food summary { cursor: pointer; font-weight: 700; }
-.sv-food ul { margin: .3rem 0 0; padding-left: 1.2rem; }
+.sv-food { margin: .3rem 0 0; padding-left: 1.2rem; font-weight: 600; }
 .sv-ready { padding: .4rem 0; border-top: 1px dashed var(--line); }
 .toast .btn { margin-left: .8rem; color: var(--ink); }
 body.busy main button { opacity: .6; }
@@ -462,10 +461,10 @@ table.cl tr { break-inside: avoid; page-break-inside: avoid; }
 .cl-slot small { font-weight: 500; font-size: 10pt; margin-left: 2mm; }
 .cl-code { font-size: 19pt; font-weight: 800; letter-spacing: .04em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cl-name strong { font-size: 13.5pt; }
-.cl-items { font-size: 9.5pt; }
+.cl-items { font-size: 11pt; line-height: 1.35; }
 .cl-n { text-align: center !important; font-size: 14pt; font-weight: 800; }
 .cl-pay { white-space: nowrap; font-size: 10.5pt; line-height: 1.7; }
-.cl-write { min-width: 26mm; font-size: 9.5pt; }
+.cl-mark { font-size: 10pt; border: 1px solid #000; border-radius: 3px; padding: 0 1.5mm; white-space: nowrap; }
 .cl-for { font-variant-numeric: tabular-nums; font-size: 10.5pt; }
 .kitchen-sheet .custom .cl-name { border-left: 5px solid #000; }
 .flag { font-size: 9.5pt; }
@@ -503,3 +502,15 @@ tr.blank td { height: 13mm; }
 .stamp { width: 52px; height: 52px; border-radius: 50%; border: 2px dashed var(--red); display: grid; place-items: center; font-weight: 800; color: var(--red); font-size: .8rem; background: #fff; }
 .stamp.on { border-style: solid; background: #fde3c0; }
 .stamp img { width: 40px; height: 40px; object-fit: contain; }
+
+/* Marker code on the wrap: kitchen writes it, packing matches it */
+.k-mark { font-size: clamp(1.05rem, 1.9vw, 1.5rem); margin-top: .5rem; }
+.k-mark b, .sv-marks b { background: #fff; color: #000; border: 2px solid #000; border-radius: 8px; padding: .05em .45em; font-weight: 800; white-space: nowrap; }
+.sv-marks { margin-left: auto; display: grid; gap: .35rem; justify-items: end; font-size: 1.05rem; }
+
+/* Order progress for the customer */
+.track { list-style: none; display: flex; gap: .35rem; margin: .9rem 0 .3rem; padding: 0; }
+.track li { flex: 1; border-top: 6px solid var(--line, #e8d6b8); padding-top: .35rem; font-size: .82rem; color: #6b5a4e; }
+.track li.done { border-color: #157a3d; color: #157a3d; font-weight: 700; }
+.track li.now { border-color: var(--red); color: var(--ink); font-weight: 700; }
+.tub-row { justify-content: space-between; }

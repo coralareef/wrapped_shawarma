@@ -60,10 +60,16 @@
   };
 
   // ---------- cart ----------
-  const readCart = () => load(CART_KEY, []).filter((l) => menuByCode[l.item_code] && menuByCode[l.item_code].available);
+  // An option that has since been switched off is dropped from a saved cart, so checkout doesn't get stuck on it.
+  const readCart = () =>
+    load(CART_KEY, [])
+      .filter((l) => menuByCode[l.item_code] && menuByCode[l.item_code].available)
+      .map((l) => ({ ...l, modifiers: (l.modifiers || []).filter((c) => modByCode[c]) }));
   let cart = readCart();
   let slots = data.slots;
-  const unitPrice = (l) => (l.gift ? 0 : menuByCode[l.item_code].price_cents + (l.modifiers || []).reduce((s, c) => s + (modByCode[c]?.price_delta_cents || 0), 0));
+  // On a Party Set an extra is charged for each of the 10 wraps.
+  const extraCents = (item, m) => (m?.price_delta_cents || 0) * (item.category === 'PARTY_SET' ? item.wrap_units : 1);
+  const unitPrice = (l) => (l.gift ? 0 : menuByCode[l.item_code].price_cents + (l.modifiers || []).reduce((s, c) => s + extraCents(menuByCode[l.item_code], modByCode[c]), 0));
   const lineWraps = (l) => menuByCode[l.item_code].wrap_units * l.quantity;
   const totals = () => ({
     cents: cart.reduce((s, l) => s + unitPrice(l) * l.quantity, 0),
@@ -238,9 +244,10 @@
     h('div', { class: 'sheet-head' }, h('div', {}, h('h2', {}, title), sub ? h('div', { class: 'muted small' }, sub) : null), h('button', { class: 'x', type: 'button', 'aria-label': 'Close', onclick: closeSheet }, '×'));
 
   function openCustomize(item) {
-    const st = { quantity: 1, modifiers: [], party_config: item.category === 'PARTY_SET' ? null : undefined, comment: '' };
+    const st = { quantity: 1, modifiers: [], party_config: item.category === 'PARTY_SET' ? null : undefined, comment: '', tubs: 0 };
+    const tub = item.allow_modifiers && menuByCode.GARLIC_SAUCE_TUB?.available ? menuByCode.GARLIC_SAUCE_TUB : null;
     const isParty = item.category === 'PARTY_SET';
-    const mods = item.allow_modifiers ? data.modifiers.filter((m) => !(isParty && m.price_delta_cents > 0)) : [];
+    const mods = item.allow_modifiers ? data.modifiers.filter((m) => !(isParty && m.price_delta_cents > 0 && !m.party_ok)) : [];
     const toggle = (m) => {
       if (st.modifiers.includes(m.code)) st.modifiers = st.modifiers.filter((c) => c !== m.code);
       else {
@@ -250,10 +257,17 @@
       }
       s.rebuild();
     };
+    const chip = (m) =>
+      h(
+        'button',
+        { type: 'button', class: `chip${st.modifiers.includes(m.code) ? ' on' : ''}`, 'aria-pressed': st.modifiers.includes(m.code) ? 'true' : 'false', onclick: () => toggle(m) },
+        m.label + (m.price_delta_cents ? ` +${money(extraCents(item, m))}` : ''),
+      );
     const cutWarn = h('p', { class: 'notice', role: 'status', hidden: true }, data.cut ? data.cut.message : '');
     const s = sheet(() => {
-      const unit = st.gift ? 0 : item.price_cents + st.modifiers.reduce((a, c) => a + (modByCode[c]?.price_delta_cents || 0), 0);
+      const unit = st.gift ? 0 : item.price_cents + st.modifiers.reduce((a, c) => a + extraCents(item, modByCode[c]), 0);
       const ready = !isParty || st.party_config;
+      const normal = !st.modifiers.some((c) => modByCode[c]?.group);
       return [
         head(item.name, item.description),
         isParty
@@ -281,7 +295,7 @@
               'div',
               { class: 'group' },
               h('span', { class: 'label' }, isParty ? 'Options (applies to all 10 wraps)' : 'Make it yours'),
-              // Options that need explaining (extra garlic or banjir?) get a line of their own.
+              // Options that need explaining get a line of their own.
               h(
                 'div',
                 { class: 'options' },
@@ -289,23 +303,24 @@
                   h(
                     'label',
                     { class: `option${st.modifiers.includes(m.code) ? ' on' : ''}` },
-                    h('span', {}, h('strong', {}, m.label), m.price_delta_cents ? ` +${money(m.price_delta_cents)}` : '', h('div', { class: 'sub' }, m.hint)),
+                    h('span', {}, h('strong', {}, m.label), m.price_delta_cents ? ` +${money(extraCents(item, m))}` : '', h('div', { class: 'sub' }, m.hint)),
                     h('input', { type: 'checkbox', checked: st.modifiers.includes(m.code), onchange: () => toggle(m) }),
                   ),
                 ),
+                tub && h('div', { class: `option tub-row${st.tubs ? ' on' : ''}` }, h('span', {}, h('strong', {}, 'Garlic tub'), ` +${money(tub.price_cents)} each`, h('div', { class: 'sub' }, 'Extra garlic sauce, in a tub on the side')), stepper(st.tubs, (q) => ((st.tubs = q), s.rebuild()))),
               ),
               h(
                 'div',
                 { class: 'chips', style: 'margin-top:.6rem' },
-                mods.filter((m) => !m.hint).map((m) =>
-                  h(
-                    'button',
-                    { type: 'button', class: `chip${st.modifiers.includes(m.code) ? ' on' : ''}`, 'aria-pressed': st.modifiers.includes(m.code) ? 'true' : 'false', onclick: () => toggle(m) },
-                    m.label + (m.price_delta_cents ? ` +${money(m.price_delta_cents)}` : ''),
-                  ),
-                ),
+                mods.filter((m) => !m.hint && !m.group).map((m) => chip(m)),
               ),
-              mods.some((m) => m.group) ? h('div', { class: 'muted small', style: 'margin-top:.4rem' }, 'Pick one spice level.') : null,
+              mods.some((m) => m.group) &&
+                h(
+                  'div',
+                  { class: 'group', style: 'margin-top:.8rem' },
+                  h('span', { class: 'label' }, 'How spicy?'),
+                  h('div', { class: 'chips' }, h('button', { type: 'button', class: `chip${normal ? ' on' : ''}`, 'aria-pressed': String(normal), onclick: () => ((st.modifiers = st.modifiers.filter((c) => !modByCode[c].group)), s.rebuild()) }, 'Normal'), mods.filter((m) => m.group).map(chip)),
+                ),
             )
           : null,
         item.allow_modifiers
@@ -313,7 +328,7 @@
               'label',
               { class: 'field' },
               'Note for this item (optional)',
-              h('input', { type: 'text', maxlength: '140', value: st.comment, placeholder: 'e.g. sauce on the side', oninput: (e) => ((st.comment = e.target.value), (cutWarn.hidden = !cutNote(st.comment))) }),
+              h('input', { type: 'text', maxlength: '140', value: st.comment, placeholder: 'e.g. no fries', oninput: (e) => ((st.comment = e.target.value), (cutWarn.hidden = !cutNote(st.comment))) }),
               cutWarn,
             )
           : null,
@@ -333,10 +348,11 @@
               onclick: () => {
                 if (cutNote(st.comment)) return void (cutWarn.hidden = false);
                 addLine({ item_code: item.code, quantity: st.quantity, modifiers: st.modifiers, party_config: st.party_config || null, comment: st.comment.trim() || null, ...(st.gift ? { gift: 'COMPLIMENTARY' } : {}) });
+                if (tub && st.tubs) addLine({ item_code: tub.code, quantity: st.tubs, modifiers: [] });
                 closeSheet();
               },
             },
-            ready ? `Add ${st.quantity} · ${money(unit * st.quantity)}` : 'Choose 10 Classic / Meaty / Mixed',
+            ready ? `Add ${st.quantity} · ${money(unit * st.quantity + (tub ? st.tubs * tub.price_cents : 0))}` : 'Choose 10 Classic / Meaty / Mixed',
           ),
         ),
         st.modifiers.length && st.quantity > 1 ? h('p', { class: 'muted small' }, `These options apply to all ${st.quantity}. Want one different? Add it separately, so the kitchen gets it right.`) : null,

@@ -278,9 +278,10 @@ describe('regulars and free items', () => {
     expect(await customerByPhone(db, p, on)).toMatchObject({ stamps: 2, rewards: 1, card: { filled: 4, size: 4 }, to_next: 0 });
     expect(await customerByPhone(db, p, off)).toMatchObject({ rewards: 0, card: null });
     const [x, y] = [await place(runId, slotIds[0], [classic(1)], { customer_phone: p }), await place(runId, slotIds[1], [classic(1)], { customer_phone: p })];
-    await expect(addGift(db, x.id, 'CLASSIC_SHAWARMA', 'LOYALTY')).rejects.toMatchObject({ code: 'LOYALTY_OFF' });
+    await expect(addGift(db, x.id, 'GARLIC_SAUCE_TUB', 'LOYALTY')).rejects.toMatchObject({ code: 'LOYALTY_OFF' });
     await saveSettings(db, { loyalty: on });
-    const r = await Promise.allSettled([addGift(db, x.id, 'CLASSIC_SHAWARMA', 'LOYALTY'), addGift(db, y.id, 'CLASSIC_SHAWARMA', 'LOYALTY')]);
+    await expect(addGift(db, x.id, 'CLASSIC_SHAWARMA', 'LOYALTY')).rejects.toMatchObject({ code: 'BAD_GIFT' }); // a tub, never a wrap
+    const r = await Promise.allSettled([addGift(db, x.id, 'GARLIC_SAUCE_TUB', 'LOYALTY'), addGift(db, y.id, 'GARLIC_SAUCE_TUB', 'LOYALTY')]);
     expect(settled(r)).toBe(1);
     expect(await customerByPhone(db, p, on)).toMatchObject({ rewards: 0, card: { filled: 2, size: 4 } }); // a new card starts
     const used = r[0].status === 'fulfilled' ? x : y;
@@ -289,12 +290,16 @@ describe('regulars and free items', () => {
     await saveSettings(db, { loyalty: off });
   });
 
-  it('Banjir costs B$1 a wrap, stays off Party Sets, and every message lists the food without the order number', async () => {
+  it('Banjir costs B$1 a wrap, B$10 a Party Set, and every message lists the food without the order number', async () => {
     const { runId, slotIds } = await createRun(db);
     const o = await place(runId, slotIds[0], [classic(2, ['SAUCE_BANJIR'])], { customer_name: 'Aina' });
     expect(o.total_cents).toBe(1200);
-    await expect(place(runId, slotIds[0], [set('MIXED', 1, ['SAUCE_BANJIR'])])).rejects.toMatchObject({ code: 'PARTY_SET_PAID_MODIFIER' });
+    expect((await place(runId, slotIds[0], [set('MIXED', 1, ['SAUCE_BANJIR'])])).total_cents).toBe(5500);
+    await expect(place(runId, slotIds[0], [set('MIXED', 1, ['EXTRA_MEAT'])])).rejects.toMatchObject({ code: 'PARTY_SET_PAID_MODIFIER' });
+    const steps = async () => (await call('GET', `/o/${o.public_token}`, undefined, {})).text.match(/<ol class="track">.*?<\/ol>/s)![0].replace(/<[^>]+>/g, ' ').trim().split(/\s{2,}/);
+    expect(await steps()).toEqual(['Saved', 'To pay', 'Getting ready', 'Collect']);
     await applyAdminAction(db, o.id, 'mark_paid');
+    expect(await steps()).toEqual(['Saved', 'Paid', 'Getting ready', 'Collect']);
     const text: string = (await call('GET', `/api/admin/orders/${o.id}`)).json.whatsapp.text;
     expect(text.split('\n')[0]).toBe(`*Pickup code ${o.pickup_code}* · Aina`);
     expect(text).toContain('2× Classic Shawarma (Sauce Banjir)');
@@ -344,9 +349,15 @@ describe('customer ordering', () => {
     const o = await place(runId, slotIds[0], [classic(1)]);
     expect((await call('GET', `/o/${o.public_token}`, undefined, {})).text).not.toContain('White gate');
     expect((await call('GET', `/o/${o.public_token}/entrance`, undefined, {})).status).toBe(404);
+    expect((await call('GET', `/o/${o.public_token}`, undefined, {})).text).not.toContain('/entrance');
     await applyAdminAction(db, o.id, 'mark_paid');
     expect((await call('GET', `/o/${o.public_token}`, undefined, {})).text).toContain('White gate');
     expect((await call('GET', `/o/${o.public_token}/entrance`, undefined, {})).status).toBe(200);
+    // WhatsApp gets the house photo as the picture of the first link, and only now.
+    expect((await call('GET', `/o/${o.public_token}`, undefined, {})).text).toContain(`og:image" content="https://shop.test/o/${o.public_token}/entrance"`);
+    const text: string = (await call('GET', `/api/admin/orders/${o.id}`)).json.whatsapp.text;
+    expect(text).toContain('White gate');
+    expect(text.match(/https?:\S+/)![0]).toContain(`/o/${o.public_token}`);
     expect((await call('GET', '/o/not-a-real-token-at-all-000/entrance', undefined, {})).status).toBe(404);
   });
 });
@@ -365,12 +376,15 @@ describe('paper matches the screen', () => {
     const at = live.orders.map((o: { code: string }) => paper.indexOf(`cl-code">${o.code}`));
     expect(live.orders.map((o: { id: number }) => o.id)).toEqual([due.id, paid.id, claim.id]);
     expect(at.every((x: number, i: number) => x > 0 && (i === 0 || x > at[i - 1]))).toBe(true); // same people, same order
-    for (const s of ['Zul &lt;b&gt;', 'CHECK TRANSFER', '<strong>PAID</strong>', 'SAME NAME', 'Printed ']) expect(paper).toContain(s);
-    expect(paper).toMatch(/DUE B\$\d+\.\d\d/);
+    for (const s of ['Zul &lt;b&gt;', 'CHECK TRANSFER', 'PAID ✓', `SAME NAME: phone ends ${paid.customer_phone.slice(-4)}`, 'Extra Spicy', 'Printed ']) expect(paper).toContain(s);
+    expect(paper).toMatch(/NOT PAID B\$\d+\.\d\d/);
     expect(paper).not.toContain('Cancelled Person');
-    expect(paper).not.toContain('Extra Spicy'); // food only when asked for
-    expect((await call('GET', `/admin/runs/${runId}/checklist?items=1&slot=${slotIds[0]}`)).text).toContain('Extra Spicy');
+    expect(paper).not.toMatch(/\bbags?\b/i);
+    expect((await call('GET', `/admin/runs/${runId}/checklist?slot=${slotIds[0]}`)).text).toContain('Extra Spicy');
     expect((await call('GET', `/admin/runs/${runId}/kitchen`)).text).toContain('CLASSIC · Extra Spicy');
+    // The marker code is the same in the kitchen and at packing.
+    expect(live.batches.find((b: { variant: string; options: string[] }) => b.options.includes('Extra Spicy')).mark).toBe('C ES');
+    expect(live.orders[0].items[0].marks).toEqual([{ qty: 2, mark: 'C ES' }]);
     const stickers = (await call('GET', `/admin/runs/${runId}/stickers`)).text;
     expect(stickers.match(/class="sticker /g)).toHaveLength(5);
     expect(stickers.match(/k-meaty/g)).toHaveLength(1);

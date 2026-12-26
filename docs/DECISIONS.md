@@ -26,6 +26,21 @@ Dated record of choices that change behaviour. Newest first within each date.
     a paid extra and block it on Party Sets), sauce dose and raw-chicken conversion (nothing measured yet), automatic
     expiry (owner's decision of 2026-12-07 stands), changing a customer's private link, public queue TV, arrival scanner.
 
+## 2026-12-26 — owner's answers after the demo (replaces parts of 42, 43, 45)
+
+46. **Loyalty reward = a garlic tub, never a wrap.** Still 3 runs, first 2 circles crossed off, off until switched on.
+47. **"Extra garlic" = a tub on the side.** The Extra Garlic option is off; the shop adds the Garlic Sauce Tub item instead,
+    so the wrap itself stays normal and packing ticks the tub. Old orders keep their wording.
+48. **Banjir stays +B$1 a wrap** (the owner went between $1 and $2; one tap in Menu changes it) and is allowed on Party Sets
+    at B$1 for each of the 10 wraps. Extra Meat stays blocked there.
+49. **Same name → compare phone numbers.** Screens and paper show the last 4 digits. The code still works.
+50. **Paper checklist = code, name, order, paid or not, tick.** No bags, no notes column, food always shown.
+51. **Marker code on every wrap:** C, M or R, then the first letters of each custom ("M ES SB"). The kitchen screen says what
+    to write, the packing screen shows the same code. Works without a sticker printer.
+52. **WhatsApp = code, time, order, money, address, order page, map.** The order page link comes first, so WhatsApp can use the
+    house photo as its preview picture. No QR code: the customer is already on the phone. A QR belongs on the poster.
+53. **Order page shows progress** (Saved → Paid → Ready → Collected).
+
 ## 2026-12-26 — after the owner saw the Run 3 plan (replaces parts of 30, 37 and 39)
 
 40. **"Order saved", then send it on WhatsApp.** One button with the message already written. The order is still final at

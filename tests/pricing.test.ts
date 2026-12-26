@@ -21,7 +21,8 @@ const modifiers: Modifier[] = profile.modifiers.map((m, i) => ({
   label: m.label,
   price_delta_cents: m.price_delta_cents,
   exclusive_group: ['NO_SPICY', 'LESS_SPICY', 'EXTRA_SPICY'].includes(m.code) ? 'SPICE' : null,
-  is_available: 1,
+  is_available: 'replaced_by' in m ? 0 : 1,
+  party_ok: 'party_set_ok' in m ? 1 : 0,
   sort_order: i,
 }));
 const price = (lines: Parameters<typeof priceCart>[0]) => priceCart(lines, menu, modifiers);
@@ -40,10 +41,10 @@ describe('priceCart (integer cents)', () => {
   });
 
   it('adds modifier deltas per unit', () => {
-    const r = price([{ item_code: 'CLASSIC_SHAWARMA', quantity: 3, modifiers: ['EXTRA_MEAT', 'EXTRA_GARLIC', 'NO_PICKLES'] }]);
+    const r = price([{ item_code: 'CLASSIC_SHAWARMA', quantity: 3, modifiers: ['EXTRA_MEAT', 'SAUCE_BANJIR', 'NO_PICKLES'] }]);
     expect(r.lines[0].unit_price_cents).toBe(500 + 200 + 100);
     expect(r.total_cents).toBe(3 * 800);
-    expect(r.lines[0].modifiers_label).toBe('Extra Meat, Extra Garlic Sauce, No Pickles');
+    expect(r.lines[0].modifiers_label).toBe('Extra Meat, No Pickles, Sauce Banjir');
   });
 
   it('Party Set = BND45 and 10 wraps each, with required configuration', () => {
@@ -52,8 +53,12 @@ describe('priceCart (integer cents)', () => {
     expect(r.total_wraps).toBe(20);
     expect(() => price([{ item_code: 'PARTY_SHAWARMA', quantity: 1 }])).toThrow(/Party Set/);
     expect(() => price([{ item_code: 'PARTY_SHAWARMA', quantity: 1, party_config: 'CLASSIC', modifiers: ['EXTRA_MEAT'] }])).toThrow(
-      /Paid add-ons/,
+      /Extra Meat is not available on Party Sets/,
     );
+    // Banjir is allowed: B$1 for each of the 10 wraps.
+    expect(price([{ item_code: 'PARTY_SHAWARMA', quantity: 2, party_config: 'MIXED', modifiers: ['SAUCE_BANJIR'] }]).total_cents).toBe(2 * (4500 + 1000));
+    // Extra garlic is a tub now, not something inside the wrap.
+    expect(() => price([{ item_code: 'CLASSIC_SHAWARMA', quantity: 1, modifiers: ['EXTRA_GARLIC'] }])).toThrow(/not available/);
   });
 
   it.each([

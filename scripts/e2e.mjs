@@ -65,7 +65,11 @@ try {
   await page.locator('.sheet').getByRole('button', { name: /^Add 1/ }).click();
   assert(await page.locator('.sheet .notice', { hasText: 'don’t cut wraps' }).isVisible(), 'cutting is refused before ordering');
   await page.locator('.sheet input[type=text]').fill('1 without pickles');
-  await page.locator('.sheet .stepper button[aria-label=More]').click();
+  await page.locator('.sheet .row .stepper button[aria-label=More]').click();
+  // Extra garlic is a tub on the side: its own line, never something inside the wrap.
+  await page.locator('.sheet .tub-row button[aria-label=More]').click();
+  assert((await page.locator('.sheet').getByRole('button', { name: /^Add 2/ }).textContent()).includes('B$15.00'), 'tub is in the price');
+  await page.locator('.sheet .tub-row button[aria-label=Less]').click();
   assert(!/\bnull\b|undefined/.test(await page.locator('.sheet').innerText()), 'no null/undefined text in customise sheet');
   await shot(page, '02-customise');
   await page.locator('.sheet').getByRole('button', { name: /^Add 2/ }).click();

@@ -158,6 +158,7 @@ function kitchen() {
           h('div', { class: 'k-big' }, h('span', { class: 'k-qty' }, String(b.qty - b.made)), h('span', { class: 'k-kind' }, VARIANT[b.variant])),
           h('div', { class: 'k-opts' }, b.custom ? words(b) : h('span', { class: 'k-plain' }, 'Normal, nothing special')),
           b.options.some((o) => st.data.hints[o]) && h('div', { class: 'k-hint' }, b.options.filter((o) => st.data.hints[o]).map((o) => h('div', {}, h('b', {}, o), ` = ${st.data.hints[o]}`))),
+          h('div', { class: 'k-mark' }, 'Write on the wrap: ', h('b', {}, b.mark)),
           h('div', { class: 'k-codes' }, b.orders.filter((o) => o.made < o.qty).map((o) => `${o.code} ×${o.qty - o.made}`).join('   ')),
           b.made > 0 && h('div', { class: 'k-part' }, `${b.made} of ${b.qty} made`),
           h(
@@ -218,7 +219,7 @@ function bySlot(list, draw) {
     .map(({ s, list: l }) => h('section', {}, h('h2', { class: 'sv-slot' }, s.label, ' ', h('small', {}, `${l.length} order${l.length === 1 ? '' : 's'}`)), l.map(draw)));
 }
 const flags = (o) => [
-  o.clash && h('span', { class: 'pill warn' }, 'Two people, same name: ask for code'),
+  o.clash && h('span', { class: 'pill warn' }, `Same name: phone ends ${o.phone_end}`),
   o.also.length > 0 && h('span', { class: 'pill info' }, `Also has ${o.also.join(', ')}: give together`),
 ];
 
@@ -257,6 +258,7 @@ function packing() {
               i.split ? i.split.map((s) => h('span', { class: 'sv-mods' }, s)) : i.mods && h('span', { class: 'sv-mods' }, i.mods),
               i.comment && h('span', { class: 'note' }, `“${i.comment}”`),
             ),
+            i.marks.length > 0 && h('span', { class: 'sv-marks' }, i.marks.map((m) => h('span', {}, `${i.marks.length > 1 || m.qty > 1 ? `${m.qty}× ` : ''}`, h('b', {}, m.mark)))),
           ),
         ),
         h('button', { class: 'btn ok block big', disabled: left > 0 || o.check, onclick: () => act(async () => (await api('POST', `/api/admin/orders/${o.id}/ready`, {}), toast(`${o.code} ${o.name} is ready.`))) }, left ? `${left} still to tick` : 'Bag closed: READY'),
@@ -309,11 +311,11 @@ function checklist() {
         'div',
         { class: 'row between' },
         h('div', {}, h('span', { class: 'sv-code' }, o.code), ' ', h('strong', { class: 'sv-name' }, o.name), o.collector && h('div', { class: 'small' }, `Collected by: ${o.collector}`)),
-        h('div', { class: 'sv-right' }, pay(o), h('div', { class: 'small' }, `${o.bags} bag${o.bags === 1 ? '' : 's'} · ${o.status === 'PLACED' ? 'not packed yet' : o.status === 'READY' ? 'ready' : 'collected'}`)),
+        h('div', { class: 'sv-right' }, pay(o), h('div', { class: 'small' }, o.status === 'PLACED' ? 'not packed yet' : o.status === 'READY' ? 'ready' : 'collected')),
       ),
       h('div', { class: 'row wrap-row' }, flags(o)),
       o.admin_note && h('p', { class: 'note' }, `Staff note: ${o.admin_note}`),
-      h('details', { class: 'sv-food', ...(st.food.has(o.id) ? { open: true } : {}), ontoggle: (e) => st.food[e.target.open ? 'add' : 'delete'](o.id) }, h('summary', {}, 'Food'), h('ul', {}, o.items.map((i) => h('li', {}, `${i.qty} × ${i.name}${i.mods ? ` (${i.mods})` : ''}${i.gift ? ' · free' : ''}`)))),
+      h('ul', { class: 'sv-food' }, o.items.map((i) => h('li', {}, `${i.qty} × ${i.name}${i.mods ? ` (${i.mods})` : ''}${i.gift ? ' · free' : ''}`))),
       o.status === 'COLLECTED'
         ? o.payment_status !== 'PAID' &&
             h(
@@ -369,8 +371,8 @@ const bar = h('header', { class: 'sv-bar' });
 const search = h('input', {
   class: 'search',
   type: 'search',
-  placeholder: 'Code, name or who is collecting',
-  'aria-label': 'Search by code, name or collector',
+  placeholder: 'Name, phone or code',
+  'aria-label': 'Search by name, phone, code or collector',
   oninput: (e) => ((st.q = e.target.value), draw()),
 });
 const tools = h('div', { class: 'sv-tools' });

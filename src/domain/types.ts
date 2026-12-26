@@ -33,6 +33,8 @@ export interface Modifier {
   extra_portions?: number;
   /** One plain sentence: what this option means. */
   hint?: string | null;
+  /** 1 = this paid option may go on a Party Set, at its price for each of the 10 wraps. */
+  party_ok?: number;
 }
 
 export interface Run {

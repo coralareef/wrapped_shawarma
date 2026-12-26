@@ -5,6 +5,9 @@ export const MAX_QTY_PER_LINE = 50;
 export const MAX_WRAPS_PER_ORDER = 100;
 export const MAX_COMMENT_LENGTH = 140;
 
+/** What a full loyalty card earns. */
+export const LOYALTY_REWARD = 'GARLIC_SAUCE_TUB';
+
 export interface CartLineInput {
   item_code: string;
   quantity: number;
@@ -95,10 +98,9 @@ export function priceCart(
       }
       groups.set(mod.exclusive_group, mod.label);
     }
-    // Paid add-ons on a 10-wrap Party Set are ambiguous (per set or per wrap?), so
-    // they are refused until the owner sets a Party Set add-on price.
-    if (item.category === 'PARTY_SET' && mods.some((m) => m.price_delta_cents > 0)) {
-      throw new DomainError('PARTY_SET_PAID_MODIFIER', 'Paid add-ons are not available on Party Sets. Please add them as separate items.');
+    // Paid add-ons go on a Party Set only where the owner said yes (Banjir), charged for each of its 10 wraps.
+    if (item.category === 'PARTY_SET' && mods.some((m) => m.price_delta_cents > 0 && !m.party_ok)) {
+      throw new DomainError('PARTY_SET_PAID_MODIFIER', `${mods.find((m) => m.price_delta_cents > 0 && !m.party_ok)!.label} is not available on Party Sets.`);
     }
 
     let partyConfig: PartyConfig | null = null;
@@ -113,6 +115,7 @@ export function priceCart(
 
     const gift = raw.gift ?? null;
     if (gift && !opts.allowGifts) throw new DomainError('GIFT_NOT_ALLOWED', 'Free items can only be added by Wrapped.');
+    if (gift === 'LOYALTY' && item.code !== LOYALTY_REWARD) throw new DomainError('BAD_GIFT', 'The loyalty reward is a garlic tub.');
 
     const comment = (raw.comment ?? '').trim();
     if (comment.length > MAX_COMMENT_LENGTH) {
@@ -121,7 +124,8 @@ export function priceCart(
 
     // Keep modifiers in menu order so labels read consistently.
     mods.sort((a, b) => a.sort_order - b.sort_order);
-    const unit = gift ? 0 : item.price_cents + mods.reduce((sum, m) => sum + m.price_delta_cents, 0);
+    const perWrap = mods.reduce((sum, m) => sum + m.price_delta_cents, 0);
+    const unit = gift ? 0 : item.price_cents + perWrap * (item.category === 'PARTY_SET' ? item.wrap_units : 1);
     return {
       item_code: item.code,
       item_name: item.name,

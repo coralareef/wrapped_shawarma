@@ -19,7 +19,7 @@ Voices overlapped, so no names. Times point to the transcript. Figures said in c
 |---|---|---|---|
 | 00:00 | One person only for customers and pickup | You | It is the first section of the prep checklist: four roles plus relief cover. |
 | 00:00 | Order number and pickup number get mixed up | App | Customers only see the pickup code. The order number stays small on your side, as "Ref". |
-| 00:00 | WhatsApp message too long; want name, code, total, location, link | App | Code first, then time, what they ordered, money and the map. No order number. |
+| 00:00 | WhatsApp message too long; want name, code, total, location, link | App | Code first, then time, what they ordered, money, address and map. No order number. |
 | 01:15 | Shorthanded; family visits took people away | You | Relief cover is on the prep checklist. |
 | 01:15 | Helper couldn't read the code and had to ask again | App | Large codes on screen and paper. Search also works by name or collector. |
 | 01:15 | Good help with prep work | You | Keep it: prep before service, not the pickup table. |
@@ -32,7 +32,7 @@ Voices overlapped, so no names. Times point to the transcript. Figures said in c
 | 06:30 | Cut first, then wrap, was easier | You | Only for a promise you make yourself. |
 | 07:50 | No public reviews; praise came privately | You | Ask happy customers to tag @shawarma.bn. Not automated. |
 | 07:50 | New chicken supplier; meat fell apart | You | See 29:30. |
-| 09:15 | "Under the name of…"; similar names | App | Two different people with the same first name are flagged "ask for code". A name used once is enough. |
+| 09:15 | "Under the name of…"; similar names | App | Two different people with the same first name show the end of their phone number. A name used once is enough. |
 | 09:15 | Numbers that mean something (1 = Classic…) | Later | One order can hold both kinds and three spice levels, so the code can't. The words are on the wrap sticker instead. |
 | 11:15 | Forgot which wrap is Meaty; make stickers obvious | App | One sticker for each wrap, bowl and tub: Meaty is black, Classic is white, spice in words. |
 | 11:15 | Cat artwork, sticker as a game | Later | Needs artwork. The words already solve the mix-up. |
@@ -52,7 +52,7 @@ Voices overlapped, so no names. Times point to the transcript. Figures said in c
 | 19:20 | Tablet to say who arrived; queue TV | Later | You called it overkill yourselves. The pickup phone covers it at 48 orders. |
 | 20:20 | Batches are faster; 13 Classic, then 5 Meaty | App | Identical food is added up across orders, one pickup time at a time. |
 | 20:20 | Custom orders come early and pile up | App | Each custom kind is its own batch under the same pickup time, so it is made with its slot. |
-| 21:40 | Charge more for Sauce Banjir; it used up the mayonnaise | You | Now +B$1 a wrap. Party Sets can't add it until you set a price per set. The app also counts Banjir so you can buy enough. |
+| 21:40 | Charge more for Sauce Banjir; it used up the mayonnaise | You | Now +B$1 a wrap, B$10 on a Party Set. The app also counts Banjir so you can buy enough. |
 | 21:40 | Extra Meat should count as another wrap | App | Chicken has its own limit. Extra Meat uses two portions. |
 | 22:45 | Scale for deliveries; about 80 g cooked in each wrap | App + You | The app plans chicken at 80 g. Weigh deliveries, and weigh the chicken in a rice bowl: nobody has. |
 | 22:45 | Measured scoops, not tongs | You | On the prep checklist. |

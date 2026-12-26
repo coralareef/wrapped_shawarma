@@ -10,7 +10,7 @@ import { customerToBusinessText, waLink } from '../domain/messages';
 import { CUT_MESSAGE, CUT_PATTERNS, NO_CUT_PATTERN } from '../domain/notes';
 import { normalizePhone, displayPhone } from '../domain/phone';
 import { formatBnd } from '../domain/pricing';
-import { DomainError, type Order, type Run, type Slot } from '../domain/types';
+import { DomainError, type Modifier, type Order, type Run, type Slot } from '../domain/types';
 import { CAT_LOGO, formatDateTime, formatEventDate, jsonData, page } from '../views/layout';
 import { orderBodySchema, zodMessage } from './schemas';
 
@@ -68,6 +68,8 @@ export function runView(run: Run, now = new Date()) {
   };
 }
 
+export const modifierView = (m: Modifier) => ({ code: m.code, label: m.label, price_delta_cents: m.price_delta_cents, group: m.exclusive_group, hint: m.hint ?? null, party_ok: !!m.party_ok });
+
 async function storefrontData(env: Env) {
   const run = await getStorefrontRun(env.DB);
   const { menu, modifiers } = await loadMenu(env.DB);
@@ -87,7 +89,7 @@ async function storefrontData(env: Env) {
     })),
     modifiers: modifiers
       .filter((m) => m.is_available)
-      .map((m) => ({ code: m.code, label: m.label, price_delta_cents: m.price_delta_cents, group: m.exclusive_group, hint: m.hint ?? null })),
+      .map(modifierView),
   };
 }
 
@@ -191,6 +193,18 @@ function orderStatusLabel(o: Order): string {
   return { PLACED: 'Order placed', READY: 'Ready for pickup 🌯', COLLECTED: 'Collected — thank you!', CANCELLED: 'Cancelled' }[o.order_status];
 }
 
+/** Where the order is now, like the live tracking of the big chains. The page reloads by itself when it changes. */
+function progress(o: Order) {
+  const steps = [
+    ['Saved', true],
+    ...(o.payment_method === 'BANK_TRANSFER' || o.paid_method === 'BANK_TRANSFER' ? [o.payment_status === 'PAID' ? ['Paid', true] : [o.payment_status === 'PROOF_RECEIVED' ? 'Checking payment' : 'To pay', false]] : []),
+    o.order_status === 'PLACED' ? ['Getting ready', false] : ['Ready', true],
+    o.order_status === 'COLLECTED' ? ['Collected', true] : ['Collect', false],
+  ] as [string, boolean][];
+  const now = steps.findIndex(([, done]) => !done);
+  return html`<ol class="track">${steps.map(([label, done], i) => html`<li class="${done ? 'done' : i === now ? 'now' : ''}">${label}</li>`)}</ol>`;
+}
+
 publicRoutes.get('/o/:token', async (c) => {
   const token = c.req.param('token');
   if (!TOKEN_RE.test(token)) return c.notFound();
@@ -248,6 +262,8 @@ publicRoutes.get('/o/:token', async (c) => {
       title: released ? `Pickup code ${order.pickup_code} — Wrapped` : 'Your order — Wrapped',
       noindex: true,
       scripts: ['/order.js'],
+      // WhatsApp shows this picture under the link. Same rule as the page: the house only once the pickup details are out.
+      ogImage: released && waiting && photo ? `${orderUrl}/entrance` : `${origin}/brand/icon-512.png`,
       body: html`<div class="shop order-page">
   <header class="brand-bar"><a href="/" class="brand-link">${CAT_LOGO}<div><div class="brand-name">Wrapped</div><div class="brand-tag">@${cfg.instagram}</div></div></a></header>
   <main class="wrap">
@@ -279,6 +295,7 @@ publicRoutes.get('/o/:token', async (c) => {
       <div class="row between wrap-row"><h1 class="order-name">${order.customer_name}</h1>
       <span class="pill ${pay.tone}" id="pay-pill">${pay.text}</span></div>
       <p class="status-line"><strong>${walkIn && order.order_status === 'COLLECTED' ? 'Bought at the Wrapped counter — thank you!' : orderStatusLabel(order)}</strong></p>
+      ${walkIn || order.order_status === 'CANCELLED' ? '' : progress(order)}
       <dl class="kv">
         ${walkIn
           ? html`<dt>Date</dt><dd>${formatDateTime(order.created_at)}</dd>`
@@ -331,8 +348,8 @@ publicRoutes.get('/o/:token', async (c) => {
         return html`<span class="stamp ${i < regular.card!.filled ? 'on' : ''}">${i < regular.card!.filled ? html`<img src="/brand/cat-wrap.png" alt="crossed off">` : last ? 'FREE' : String(i + 1)}</span>`;
       })}</div>
       <p>${regular.rewards
-        ? html`<strong>Your next Classic is free.</strong> Tell us when you collect.`
-        : html`<strong>${regular.to_next} more run${regular.to_next === 1 ? '' : 's'}</strong> and a Classic is on us.${waiting && regular.last_date !== run?.event_date ? (regular.to_next === 1 ? ' Collect this order and your card is full.' : ' Collect this order and we cross off the next one.') : ''}`}</p></section>`
+        ? html`<strong>Your next garlic tub is free.</strong> Tell us when you collect.`
+        : html`<strong>${regular.to_next} more run${regular.to_next === 1 ? '' : 's'}</strong> and a garlic tub is on us.${waiting && regular.last_date !== run?.event_date ? (regular.to_next === 1 ? ' Collect this order and your card is full.' : ' Collect this order and we cross off the next one.') : ''}`}</p></section>`
       : ''}
 
     ${waToBusiness && !(isNew && waiting)

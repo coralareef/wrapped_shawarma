@@ -10,6 +10,9 @@ export interface MessageContext {
   bankDetails?: string;
   pickupLocation?: string;
   mapsUrl?: string;
+  directions?: string;
+  /** The order page shows a photo of the entrance. */
+  hasPhoto?: boolean;
   instagram?: string;
   /** Loyalty progress; null or no card when loyalty is off. */
   regular?: { rewards: number; to_next: number | null; card: { filled: number; size: number } | null } | null;
@@ -26,10 +29,10 @@ export function itemLines(items: OrderItem[]): string[] {
   return all.length > MAX_ITEM_LINES ? [...all.slice(0, MAX_ITEM_LINES - 1), `+ ${all.length - MAX_ITEM_LINES + 1} more`] : all;
 }
 
-/** "2 more runs for a free Classic" / "Your free Classic is waiting". */
+/** "2 more runs for a free garlic tub". */
 export function cardLine(r: MessageContext['regular']): string {
   if (!r?.card) return '';
-  return r.rewards ? 'Card full: your next Classic is free! 🎁' : `Card: ${r.card.filled} of ${r.card.size} crossed off. ${r.to_next} more run${r.to_next === 1 ? '' : 's'} for a free Classic!`;
+  return r.rewards ? 'Card full: free garlic tub next time! 🎁' : `Card: ${r.card.filled} of ${r.card.size} crossed off. ${r.to_next} more run${r.to_next === 1 ? '' : 's'} for a free garlic tub!`;
 }
 
 /** What the customer sends to the business. The order is already saved, so nothing is lost if they never send it. */
@@ -85,8 +88,10 @@ export function ownerToCustomerText(ctx: MessageContext): { label: string; text:
         ready ? 'Your order is READY 🌯' : pickup,
         ...itemLines(ctx.items),
         moneyLine(o),
-        ctx.mapsUrl ? `📍 ${ctx.mapsUrl}` : ctx.pickupLocation ? `📍 ${ctx.pickupLocation}` : '',
-        `Directions + order: ${ctx.orderUrl}`,
+        [ctx.pickupLocation, ctx.directions].some(Boolean) ? `🏠 ${[ctx.pickupLocation, ctx.directions].filter(Boolean).join('. ')}` : '',
+        // First link on purpose: WhatsApp makes its preview picture from it, which is the photo of the house.
+        `${ctx.hasPhoto ? 'House photo + your order' : 'Your order'}: ${ctx.orderUrl}`,
+        ctx.mapsUrl ? `📍 Map: ${ctx.mapsUrl}` : '',
       ]
         .filter(Boolean)
         .join('\n'),

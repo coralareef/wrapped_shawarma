@@ -29,7 +29,7 @@ Cloudflare Workers + D1 (SQLite) + Hono + Zod + TypeScript. Server-rendered HTML
 - `public/brand/` logos/icons, `public/fonts/` Cooper\* + Montserrat (OFL), `public/vendor/qrcode.js` (MIT), `public/manifest.webmanifest`
 - `db/migrations/` — schema (0001), menu seed (0002), walk-in slot + cash tendered (0003), drinks update (0004), run 3: chicken,
   paid method, kitchen progress, gifts, settings (0005),
-  Banjir price + option hints (0006). New changes = new numbered migration.
+  Banjir price + option hints (0006), garlic = tub + Banjir on Party Sets (0007). New changes = new numbered migration.
 - `tests/` — Vitest on a real local D1 (Miniflare via `getPlatformProxy`); `scripts/e2e.mjs` + `scripts/e2e-runday.mjs` Playwright browser tests
 
 ## Invariants (tests cover these — keep them green)
@@ -39,7 +39,8 @@ Cloudflare Workers + D1 (SQLite) + Hono + Zod + TypeScript. Server-rendered HTML
 2. Capacity units: Classic/Meaty/Rice = 1, Party Set = 10, sauce/drinks = 0. Chicken is a second, separate limit
    (`runs.booked_portions <= capacity_portions`, NULL = off): Extra Meat adds one portion per wrap. Both move in the same batch.
 3. Prices are integer cents and always come from the DB, never from the client.
-4. Spice options are an exclusive group (one of No/Less/Extra Spicy). Paid add-ons refused on Party Sets.
+4. Spice options are an exclusive group (one of No/Less/Extra Spicy). Paid add-ons refused on Party Sets unless
+   `modifiers.party_ok` (Banjir only), charged per wrap (× 10).
 5. Screenshot upload only sets `PROOF_RECEIVED`. Only the owner sets `PAID`. Pickup code + exact location are shown
    only when `PAID` or the order is cash (the code alone never opens an order page). Payment status and order status are separate columns.
 6. Every state change is a guarded single UPDATE (or batch) — check `meta.changes`; cancel releases wraps exactly once
@@ -51,7 +52,7 @@ Cloudflare Workers + D1 (SQLite) + Hono + Zod + TypeScript. Server-rendered HTML
 10. Till sales use the run's hidden walk-in slot (`kind = 'WALK_IN'`, never shown or bookable online) and still count
     against the run's wraps. Receipts never print a pickup code that the customer page would not show.
 11. `payment_method` = what the customer chose; `paid_method` = how the money came (NULL on old orders = not recorded).
-    Free items are zero-price lines with `gift_reason`, staff only. Orders are combined only by a staff tap (`mergeOrders`).
+    Free items are zero-price lines with `gift_reason`, staff only; the loyalty reward is always a garlic tub (`LOYALTY_REWARD`). Orders are combined only by a staff tap (`mergeOrders`).
 12. Pickup codes are unique within a run. Customers see the code, never the order number.
 
 ## Commands

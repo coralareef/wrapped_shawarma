@@ -133,7 +133,9 @@ const mod = (code) => st.modifiers.find((m) => m.code === code);
 
 // ---------- cart ----------
 const PARTY = { CLASSIC: '10 Classic', MEATY: '10 Meaty', MIXED: 'Mixed 5 + 5' };
-const lineUnit = (l) => (l.gift ? 0 : (item(l.item_code)?.price_cents ?? 0) + l.modifiers.reduce((s, c) => s + (mod(c)?.price_delta_cents ?? 0), 0));
+// On a Party Set an extra is charged for each of the 10 wraps.
+const extraCents = (it, m) => (m?.price_delta_cents ?? 0) * (it?.category === 'PARTY_SET' ? it.wrap_units : 1);
+const lineUnit = (l) => (l.gift ? 0 : (item(l.item_code)?.price_cents ?? 0) + l.modifiers.reduce((s, c) => s + extraCents(item(l.item_code), mod(c)), 0));
 const lineDetail = (l) => [l.gift ? (l.gift === 'LOYALTY' ? 'FREE (loyalty)' : 'FREE') : '', l.party_config ? PARTY[l.party_config] : '', ...l.modifiers.map((c) => mod(c)?.label ?? c), l.comment ? `“${l.comment}”` : ''].filter(Boolean).join(' · ');
 const cartTotal = () => st.cart.reduce((s, l) => s + lineUnit(l) * l.quantity, 0);
 const cartWraps = () => st.cart.reduce((s, l) => s + (item(l.item_code)?.wrap_units ?? 0) * l.quantity, 0);
@@ -167,7 +169,7 @@ function tapItem(m) {
 function editLine(line) {
   const m = item(line.item_code);
   const draft = { ...line, modifiers: [...line.modifiers] };
-  const mods = st.modifiers.filter((x) => x.is_available && !(m.category === 'PARTY_SET' && x.price_delta_cents > 0));
+  const mods = st.modifiers.filter((x) => x.is_available && !(m.category === 'PARTY_SET' && x.price_delta_cents > 0 && !x.party_ok));
   const body = h('div', {});
   const paint = () => {
     body.replaceChildren(
@@ -193,7 +195,7 @@ function editLine(line) {
                   },
                 },
                 x.label,
-                x.price_delta_cents ? ` +${money(x.price_delta_cents)}` : '',
+                x.price_delta_cents ? ` +${money(extraCents(m, x))}` : '',
               ),
             ),
           )
@@ -519,8 +521,8 @@ function regularLine() {
   return h(
     'div',
     { class: 'notice small', id: 'regular' },
-    `${c.name}: came to ${c.stamps} run${c.stamps === 1 ? '' : 's'}, ${c.wraps} wraps${c.card && !c.rewards ? `. Card ${c.card.filled} of ${c.card.size}, ${c.to_next} more run${c.to_next === 1 ? '' : 's'} for a free Classic` : ''}. `,
-    left > 0 ? h('button', { class: 'btn sm ok', id: 'use-reward', onclick: () => addLine({ item_code: 'CLASSIC_SHAWARMA', quantity: 1, modifiers: [], party_config: null, comment: '', gift: 'LOYALTY' }) }, `Give free Classic (${left} to use)`) : null,
+    `${c.name}: came to ${c.stamps} run${c.stamps === 1 ? '' : 's'}, ${c.wraps} wraps${c.card && !c.rewards ? `. Card ${c.card.filled} of ${c.card.size}, ${c.to_next} more run${c.to_next === 1 ? '' : 's'} for a free garlic tub` : ''}. `,
+    left > 0 ? h('button', { class: 'btn sm ok', id: 'use-reward', onclick: () => addLine({ item_code: 'GARLIC_SAUCE_TUB', quantity: 1, modifiers: [], party_config: null, comment: '', gift: 'LOYALTY' }) }, `Give free garlic tub (${left} to use)`) : null,
   );
 }
 
@@ -588,7 +590,7 @@ function pickupsTab() {
       { class: 'pcard', 'data-order': o.order_no },
       h('div', { class: 'row between' }, h('span', {}, h('span', { class: 'sv-code' }, o.pickup_code), ' ', h('strong', { class: 'ono' }, o.customer_name)), h('span', { class: `pill ${tone}` }, label)),
       h('div', { class: 'small' }, `${o.slot_label} · ${o.order_no}`, o.collector_name ? ` · for ${o.collector_name}` : '', o.bag_count > 1 ? ` · ${o.bag_count} bags` : ''),
-      o.name_clash ? h('span', { class: 'pill warn' }, 'Two people, same name: ask for code') : null,
+      o.name_clash ? h('span', { class: 'pill warn' }, `Same name: phone ends ${(o.customer_phone || '').slice(-4)}`) : null,
       h('div', { class: 'muted small' }, o.items),
       h(
         'div',

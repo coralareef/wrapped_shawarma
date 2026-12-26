@@ -6,7 +6,7 @@ type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 export const CAT_LOGO = raw('<img class="logo" src="/brand/cat-wrap.png" width="454" height="374" alt="">');
 export const CAT_HERO = raw('<img class="hero-cat" src="/brand/cat-wrap.png" width="454" height="374" alt="">');
 
-const ASSET_VERSION = '6';
+const ASSET_VERSION = '7';
 
 export function page(opts: {
   title: string;
@@ -15,6 +15,8 @@ export function page(opts: {
   /** ES modules (type="module"), e.g. the till and the printer code. */
   modules?: string[];
   noindex?: boolean;
+  /** Picture chat apps show under a shared link (full URL). */
+  ogImage?: string;
   bodyClass?: string;
   /** Link the web app manifest so the page can be added to the tablet's home screen. */
   manifest?: boolean;
@@ -28,6 +30,7 @@ export function page(opts: {
 <meta name="theme-color" content="#c92c10">
 ${opts.noindex ? raw('<meta name="robots" content="noindex, nofollow">') : ''}
 <title>${opts.title}</title>
+${opts.ogImage ? html`<meta property="og:title" content="${opts.title}"><meta property="og:image" content="${opts.ogImage}">` : ''}
 <link rel="icon" type="image/png" href="/brand/favicon.png">
 <link rel="apple-touch-icon" href="/brand/icon-192.png">
 ${opts.manifest ? raw('<link rel="manifest" href="/manifest.webmanifest">') : ''}

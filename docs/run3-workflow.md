@@ -34,16 +34,29 @@ All screens open from the dashboard: **Run day**. Type your name once on each de
 Make the number on the screen, then **DONE**. **NEXT** skips it for now without marking anything. **+1 made** is for part
 of a batch, **Undo last** for a mistake. On a keypad: Enter is done, → is next, Backspace is undo.
 
+**Write the code on the wrap.** As soon as a wrap is closed, write what the screen says with a marker:
+
+| Write | Means |
+|---|---|
+| **C** / **M** / **R** | Classic / Meaty / Rice bowl |
+| **NS** / **LS** / **ES** | No / Less / Extra Spicy |
+| **SB** | Sauce Banjir |
+| **EM** | Extra Meat |
+| **NP** / **NV** | No Pickles / No Veggies |
+| **!** | There is a note: read it on the screen |
+
+So a Meaty, extra spicy, banjir is **M ES SB**. It is just the first letters. Normal ones only get C or M.
+
 **Packing**
 
-Pick a code, put each thing in the bag, tick it. **Bag closed: READY** only works when everything is ticked.
+Pick a code, match the marker code on the wrap with the one on the screen, put each thing in the bag, tick it. **Bag closed: READY** only works when everything is ticked.
 
 **Pickup**
 
 ![Pickup screen](run3-pickup.png)
 
-1. "Your code, please?" A name is fine unless it says **Two people, same name: ask for code**. Then
-   match the code to the bag. Never combine those two: they are different people.
+1. "Your code, please?" A name is fine unless it says **Same name: phone ends 1234**. Then ask for
+   their phone number (or code) and compare. Never combine those two: they are different people.
 2. Then one button:
 
 | They… | Tap |
@@ -62,7 +75,7 @@ A screenshot is not money. Only the bank app is.
 
 ![Pickup checklist](run3-checklist.png)
 
-Tick Cash or Transfer, then Collected. **Show food** adds the items; without it the sheet stays short.
+Tick Cash or Transfer, then Collected. Each line is the name, what they ordered, and paid or not.
 
 **Copying paper back into the app** (when the internet returns, at a shift change, and at closing):
 
@@ -99,9 +112,9 @@ Cancel the practice orders afterwards, so they don't count for anyone.
 The **Regulars** tab lists customers by phone number, from all past orders. The Till shows it when you type a number.
 
 Loyalty is **off**. To start: Settings → tick it. Each run they buy at and collect crosses off one circle on their card,
-however much they buy. The card has 5 circles and the first 2 are already crossed off, so 3 runs earn a free Classic. Both
+however much they buy. The card has 5 circles and the first 2 are already crossed off, so 3 runs earn a free garlic tub. Both
 numbers can be changed. Past runs count. Customers see the card on their order page once they have paid. You give the free
-Classic from the order, and it uses stock. A cancelled order gives the reward back.
+tub from the order. A cancelled order gives the reward back.
 
 ## "Can I add something?"
 
@@ -110,8 +123,8 @@ Classic from the order, and it uses stock. A cancelled order gives the reward ba
 ## For whoever updates the live site
 
 - Do it when preorders are **closed**. First: `npx wrangler d1 export wrapped-orders --remote --output=backup.sql`.
-- `npm run deploy` applies migrations `0005` and `0006`, then the new version. They add columns and tables, and set
-  Sauce Banjir to B$1 for new orders.
+- `npm run deploy` applies migrations `0005` to `0007`, then the new version. They add columns and tables, and set
+  Sauce Banjir to B$1 and switch off the old Extra Garlic option for new orders.
   Old orders, prices and the CSV stay as they are.
 - Runs that already exist have no chicken limit until you set one. The dashboard reminds you.
 - To go back: `npx wrangler rollback`. **Leave the database alone**; the old version works with the extra columns.

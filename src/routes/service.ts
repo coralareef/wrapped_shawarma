@@ -10,7 +10,7 @@ import { getRun, getSlots, runOrdersAndItems } from '../db/runs';
 import { loadSettings, saveSettings } from '../db/settings';
 import { displayPhone, normalizePhone } from '../domain/phone';
 import { formatBnd } from '../domain/pricing';
-import { VARIANT_LABEL, clashingNames, makeParts, needsNoteCheck, planTotals, progressKey, type Batch } from '../domain/production';
+import { VARIANT_LABEL, clashingNames, makeParts, needsNoteCheck, planTotals, progressKey, wrapMark, type Batch } from '../domain/production';
 import { DomainError, type Order, type OrderItem, type Run } from '../domain/types';
 import { formatDateTime, formatEventDate, jsonData, page } from '../views/layout';
 import { orderDetail } from './admin';
@@ -61,6 +61,8 @@ async function serviceData(db: D1Database, run: Run) {
           order_no: o.order_no,
           name: o.customer_name,
           phone: displayPhone(o.customer_phone),
+          /** Tells two people with the same name apart. */
+          phone_end: o.customer_phone.slice(-4),
           collector: o.collector_type === 'SELF' ? null : o.collector_name || (o.collector_type === 'DRIVER' ? 'Driver' : 'Friend'),
           slot_id: o.slot_id,
           status: o.order_status,
@@ -85,6 +87,7 @@ async function serviceData(db: D1Database, run: Run) {
             comment: i.comment,
             gift: !!i.gift_reason,
             packed: !!i.packed_at,
+            marks: makeParts(i).map((p) => ({ qty: p.qty, mark: wrapMark(p.variant, p.modifiers.map((m) => modLabel.get(m) ?? m), !!p.note || needsNoteCheck(o, i)) })),
             split: i.kitchen_plan_json ? makeParts(i).map((p) => `${p.qty} ${VARIANT_LABEL[p.variant]}${[...p.modifiers.map((m) => modLabel.get(m) ?? m), p.note].filter(Boolean).map((x) => ` · ${x}`).join('')}`) : null,
           })),
         };
@@ -255,31 +258,25 @@ function printBar(back: string, info: string, extra: unknown = '') {
 type ServiceOrder = Awaited<ReturnType<typeof serviceData>>['orders'][number];
 
 function payCell(o: ServiceOrder) {
-  if (o.payment_status === 'PAID') return html`<strong>PAID</strong>`;
-  if (o.payment_status === 'PROOF_RECEIVED') return html`<strong class="due">CHECK TRANSFER</strong><br>${formatBnd(o.total_cents)}`;
-  return html`<strong class="due">DUE ${formatBnd(o.total_cents)}</strong><br>${o.payment_method === 'CASH' ? 'cash' : 'transfer'}`;
+  if (o.payment_status === 'PAID') return html`<strong>PAID ✓</strong>`;
+  const head = o.payment_status === 'PROOF_RECEIVED' ? `CHECK TRANSFER ${formatBnd(o.total_cents)}` : `NOT PAID ${formatBnd(o.total_cents)}`;
+  return html`<strong class="due">${head}</strong><br>${box} Cash ${box} Transfer`;
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /** Staff's confirmed split if there is one (5 Classic → 4 + 1 No Pickles), else the line as ordered with its note. */
 const itemLine = (i: ServiceOrder['items'][number]) => `${i.qty}× ${i.name}${i.mods ? ` (${i.mods})` : ''}${i.gift ? ' FREE' : ''}${i.split ? `: ${i.split.join(', ')}` : i.comment ? ` “${i.comment}”` : ''}`;
 
-/** The pickup table's paper: one line per bag to hand over, to tick with a pen. ?slot= one time only, ?items=1 adds the food. */
+/** The pickup table's paper: who, what they ordered, paid or not, and a box to tick. ?slot= one time only. */
 serviceRoutes.get('/admin/runs/:id/checklist', async (c) => {
   const run = await getRun(c.env.DB, id(c));
   if (!run) return c.notFound();
   const data = await serviceData(c.env.DB, run);
   const only = Number(c.req.query('slot')) || null;
-  const withItems = c.req.query('items') === '1';
-  const q = (o: { slot?: number | null; items?: boolean }) => {
-    const s = 'slot' in o ? o.slot : only;
-    const i = 'items' in o ? o.items : withItems;
-    return `/admin/runs/${run.id}/checklist?${s ? `slot=${s}&` : ''}${i ? 'items=1' : ''}`;
-  };
   const groups = data.slots.filter((s) => !only || s.id === only).map((s) => ({ ...s, orders: data.orders.filter((o) => o.slot_id === s.id) })).filter((g) => g.orders.length);
   const all = groups.flatMap((g) => g.orders);
   const due = (list: ServiceOrder[]) => list.filter((o) => o.payment_status !== 'PAID').reduce((n, o) => n + o.total_cents, 0);
-  const sum = (list: ServiceOrder[]) => html`${plural(list.length, 'order')} · ${plural(list.reduce((n, o) => n + o.bags, 0), 'bag')}${due(list) ? html` · <strong>still to pay ${formatBnd(due(list))}</strong>` : ' · all paid'}`;
+  const sum = (list: ServiceOrder[]) => html`${plural(list.length, 'order')}${due(list) ? html` · <strong>still to pay ${formatBnd(due(list))}</strong>` : ' · all paid'}`;
   return c.html(
     page({
       title: `Pickup checklist — ${run.name}`,
@@ -289,28 +286,25 @@ serviceRoutes.get('/admin/runs/:id/checklist', async (c) => {
       body: html`${printBar(
         `/admin/service?run=${run.id}&view=checklist`,
         plural(all.length, 'order'),
-        html`${[null, ...data.slots].map((s) => html`<a class="chip ${(s?.id ?? null) === only ? 'on' : ''}" href="${q({ slot: s?.id ?? null })}">${s?.label ?? 'All times'}</a>`)}
-<a class="chip ${withItems ? 'on' : ''}" href="${q({ items: !withItems })}">Show food</a>`,
+        html`${[null, ...data.slots].map((s) => html`<a class="chip ${(s?.id ?? null) === only ? 'on' : ''}" href="/admin/runs/${run.id}/checklist${s ? `?slot=${s.id}` : ''}">${s?.label ?? 'All times'}</a>`)}`,
       )}
 <table class="cl">
 <thead>
-<tr class="cl-title"><th colspan="7"><div class="row between"><span>PICKUP · ${run.name} · ${formatEventDate(run.event_date)}</span><small>Printed ${printedAt()}</small></div></th></tr>
-<tr><th>Code</th><th>Name</th><th>Bags</th><th>To pay</th><th>Paid now by</th><th>Collected</th><th>Notes</th></tr>
+<tr class="cl-title"><th colspan="5"><div class="row between"><span>PICKUP · ${run.name} · ${formatEventDate(run.event_date)}</span><small>Printed ${printedAt()}</small></div></th></tr>
+<tr><th>Code</th><th>Name</th><th>Order</th><th>Paid?</th><th>Collected</th></tr>
 </thead>
 ${groups.map(
   (g) => html`<tbody>
-<tr class="cl-slot"><td colspan="7">${g.label} <small>${sum(g.orders)}</small></td></tr>
+<tr class="cl-slot"><td colspan="5">${g.label} <small>${sum(g.orders)}</small></td></tr>
 ${g.orders.map(
   (o) => html`<tr class="${o.status === 'COLLECTED' ? 'gone' : ''}">
 <td class="cl-code">${o.code}</td>
-<td class="cl-name"><strong>${o.name}</strong>${o.collector ? html`<br>Collected by: ${o.collector}` : ''}${o.clash ? html`<br><b class="flag">TWO PEOPLE, SAME NAME: ask for code</b>` : ''}${
+<td class="cl-name"><strong>${o.name}</strong>${o.collector ? html`<br>Collected by: ${o.collector}` : ''}${o.clash ? html`<br><b class="flag">SAME NAME: phone ends ${o.phone_end}</b>` : ''}${
     o.also.length ? html`<br><b class="flag">Also has ${o.also.join(', ')}: give together</b>` : ''
-  }${withItems ? html`<div class="cl-items">${o.items.map((i) => html`<div>${itemLine(i)}</div>`)}</div>` : ''}</td>
-<td class="cl-n">${o.bags}</td>
-<td>${payCell(o)}</td>
-<td class="cl-pay">${o.payment_status === 'PAID' ? '—' : html`${box} Cash<br>${box} Transfer`}</td>
+  }${o.admin_note ? html`<br><small>${o.admin_note}</small>` : ''}</td>
+<td class="cl-items">${o.items.map((i) => html`<div>${itemLine(i)}</div>`)}${o.note ? html`<div>“${o.note}”</div>` : ''}</td>
+<td class="cl-pay">${payCell(o)}</td>
 <td class="cl-n">${o.status === 'COLLECTED' ? '✓' : box}</td>
-<td class="cl-write">${o.admin_note ?? ''}</td>
 </tr>`,
 )}
 </tbody>`,
@@ -318,8 +312,8 @@ ${g.orders.map(
 ${only
   ? ''
   : html`<tbody>
-<tr class="cl-slot"><td colspan="7">Walk-ins <small>write here only if the till is not working, then key them in later</small></td></tr>
-${Array.from({ length: 6 }, () => html`<tr class="blank"><td></td><td></td><td></td><td>B$</td><td class="cl-pay">${box} Cash<br>${box} Transfer</td><td class="cl-n">${box}</td><td></td></tr>`)}
+<tr class="cl-slot"><td colspan="5">Walk-ins <small>write here only if the till is not working, then key them in later</small></td></tr>
+${Array.from({ length: 6 }, () => html`<tr class="blank"><td></td><td></td><td></td><td class="cl-pay">B$<br>${box} Cash ${box} Transfer</td><td class="cl-n">${box}</td></tr>`)}
 </tbody>`}
 </table>
 ${all.length === 0 ? html`<p class="center">No orders yet.</p>` : ''}`,
@@ -358,7 +352,7 @@ ${g.batches.map(
   (b) => html`<tr class="${b.custom ? 'custom' : ''}">
 <td class="cl-n">${box}</td>
 <td class="cl-code">${b.qty}</td>
-<td class="cl-name"><strong>${batchTitle(b)}</strong>${b.check ? html`<br><b class="flag">CHECK FIRST: “${b.check}”</b>` : ''}</td>
+<td class="cl-name"><strong>${batchTitle(b)}</strong>${b.custom ? html` <span class="cl-mark">write ${b.mark}</span>` : ''}${b.check ? html`<br><b class="flag">CHECK FIRST: “${b.check}”</b>` : ''}</td>
 <td class="cl-for">${b.orders.map((o) => `${o.code}${b.orders.length > 1 || o.qty > 1 ? ` ×${o.qty}` : ''}`).join(', ')}</td>
 </tr>`,
 )}

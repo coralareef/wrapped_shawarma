@@ -378,12 +378,12 @@
       });
     function giftBox() {
       const item = h('select', { 'aria-label': 'Free item' }, d.gift_items.map((m) => h('option', { value: m.code }, m.name)));
-      const give = (reason) => () => extra(`/api/admin/orders/${o.id}/gift`, { item_code: item.value, reason }, 'Free item added: the kitchen will see it');
+      const give = (reason) => () => extra(`/api/admin/orders/${o.id}/gift`, { item_code: reason === 'LOYALTY' ? 'GARLIC_SAUCE_TUB' : item.value, reason }, 'Free item added: the kitchen will see it');
       return h(
         'details',
         { class: 'box', id: 'gift-box' },
-        h('summary', {}, 'Add a free item'),
-        h('div', { class: 'row wrap-row', style: 'margin-top:.5rem' }, item, h('button', { class: 'btn sm', onclick: give('COMPLIMENTARY') }, 'Add free (birthday, sorry, thank you)'), d.customer && d.customer.rewards > 0 ? h('button', { class: 'btn sm ok', onclick: give('LOYALTY') }, 'Use loyalty reward') : null),
+        h('summary', {}, 'Staff only: add a free item'),
+        h('div', { class: 'row wrap-row', style: 'margin-top:.5rem' }, item, h('button', { class: 'btn sm', onclick: give('COMPLIMENTARY') }, 'Add free (birthday, sorry, thank you)'), d.customer && d.customer.rewards > 0 ? h('button', { class: 'btn sm ok', onclick: give('LOYALTY') }, 'Card full: give free garlic tub') : null),
         h('p', { class: 'muted small' }, 'B$0.00 for the customer. It still uses a wrap and chicken, and goes on the kitchen screen and stickers.'),
       );
     }
@@ -479,7 +479,7 @@
             'p',
             { class: 'small', id: 'regular-line' },
             `Collected on ${d.customer.visits} run${d.customer.visits === 1 ? '' : 's'} before · ${d.customer.wraps} wraps so far`,
-            d.customer.loyalty_on ? (d.customer.rewards ? h('strong', {}, ` · ${d.customer.rewards} free wrap${d.customer.rewards === 1 ? '' : 's'} to give`) : ` · card ${d.customer.card.filled} of ${d.customer.card.size}, ${d.customer.to_next} more run${d.customer.to_next === 1 ? '' : 's'} for a free one`) : null,
+            d.customer.loyalty_on ? (d.customer.rewards ? h('strong', {}, ` · ${d.customer.rewards} free garlic tub${d.customer.rewards === 1 ? '' : 's'} to give`) : ` · card ${d.customer.card.filled} of ${d.customer.card.size}, ${d.customer.to_next} more run${d.customer.to_next === 1 ? '' : 's'} for a free garlic tub`) : null,
           )
         : null,
       active && d.same_person.length
@@ -668,7 +668,7 @@
         tile('Chicken portions', st.dash.plan.chicken_portions),
         tile('Cooked chicken', `${(st.dash.plan.cooked_grams / 1000).toFixed(2)} kg`),
         tile('Sauce Banjir', st.dash.plan.banjir_mains),
-        tile('Extra Garlic', st.dash.plan.extra_garlic_mains),
+        tile('Garlic tubs', st.dash.plan.garlic_tubs),
         tile('Stickers', st.dash.plan.stickers),
         tile('Free items', st.dash.plan.gifts),
       ),
@@ -881,7 +881,7 @@
       h('p', { class: 'muted small' }, 'Price changes apply to new orders only. Mark an item “Sold out” to hide it from ordering.'),
       h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Price'), h('th', {}, ''), h('th', {}, 'Cooked chicken each'))), h('tbody', {}, st.menu.menu.map((m) => row('items', m.code, m.name, m.price_cents, m.is_available, m.wrap_units ? m.cooked_grams : undefined)))),
       h('h3', { style: 'margin-top:1rem' }, 'Options'),
-      h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Option'), h('th', {}, 'Extra price'), h('th', {}, ''), h('th', {}, 'What it means (customers and kitchen see this)'))), h('tbody', {}, st.menu.modifiers.map((m) => row('modifiers', m.code, m.label, m.price_delta_cents, m.is_available, undefined, m.hint)))),
+      h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Option'), h('th', {}, 'Extra price'), h('th', {}, ''), h('th', {}, 'What it means (customers and kitchen see this)'))), h('tbody', {}, st.menu.modifiers.filter((m) => m.code !== 'EXTRA_GARLIC' /* replaced by the Garlic Sauce Tub item */).map((m) => row('modifiers', m.code, m.label, m.price_delta_cents, m.is_available, undefined, m.hint)))),
     );
   }
 
@@ -899,7 +899,7 @@
       h(
         'p',
         { class: 'muted small' },
-        `Matched by WhatsApp number, most visits first. ${l.enabled ? `Loyalty is on: a free Classic after every ${l.runs} runs they buy at.` : 'Loyalty is off. Switch it on in Settings.'}`,
+        `Matched by WhatsApp number, most visits first. ${l.enabled ? `Loyalty is on: a free garlic tub after every ${l.runs} runs they buy at.` : 'Loyalty is off. Switch it on in Settings.'}`,
       ),
       h(
         'table',
@@ -965,8 +965,8 @@
         'div',
         { class: 'card' },
         h('h3', {}, 'Loyalty'),
-        h('p', { class: 'muted small' }, 'One circle is crossed off for each run they buy at and collect. Counts by phone number, including past runs. Staff give the free Classic from the order; it is never automatic.'),
-        h('label', { class: 'toggle' }, on, 'Give regulars a free Classic'),
+        h('p', { class: 'muted small' }, 'One circle is crossed off for each run they buy at and collect. Counts by phone number, including past runs. Staff give the free garlic tub from the order; it is never automatic.'),
+        h('label', { class: 'toggle' }, on, 'Give regulars a free garlic tub'),
         h('label', { class: 'field' }, 'Runs they must come to', runs),
         h('label', { class: 'field' }, 'Circles already crossed off (for show)', head),
         h('p', { class: 'muted small' }, `Customers see a card of ${s.loyalty.runs + s.loyalty.head_start} circles with ${s.loyalty.head_start} already done.`),

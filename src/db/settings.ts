@@ -2,9 +2,9 @@ import { DomainError } from '../domain/types';
 
 export interface LoyaltySettings {
   enabled: boolean;
-  /** Runs a customer must buy at for one free Classic. */
+  /** Runs a customer must buy at for one free garlic tub. */
   runs: number;
-  /** Circles already crossed off on every new card. For show only: they never make the free wrap come sooner. */
+  /** Circles already crossed off on every new card. For show only: they never make the reward come sooner. */
   head_start: number;
 }
 
