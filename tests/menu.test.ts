@@ -15,6 +15,11 @@ describe('menu after all migrations', () => {
     expect(r.results.every((d) => d.wrap_units === 0)).toBe(true);
   });
 
+  it('lists everything in the rice bowl', async () => {
+    const r = await db.prepare("SELECT description, price_cents FROM menu_items WHERE code = 'SHAWARMA_OVER_RICE'").first();
+    expect(r).toEqual({ description: 'Basmati rice topped with shaved shawarma, lettuce, pickles, garlic sauce and red sauce.', price_cents: 700 });
+  });
+
   it('keeps retired drinks (switched off) so past orders and reports still resolve', async () => {
     const r = await db
       .prepare("SELECT code FROM menu_items WHERE code IN ('DRINK_SPRITE','DRINK_FANTA','DRINK_SUCI','DRINK_HEAVEN_EARTH') AND is_available = 0")

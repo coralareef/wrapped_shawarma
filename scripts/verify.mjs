@@ -64,8 +64,8 @@ try {
 }
 for (const f of tracked) {
   if (f === '.dev.vars' || f.startsWith('.wrangler/') || f.startsWith('node_modules/')) fail(`must not be committed: ${f}`);
-  // Only brand artwork and docs images may be committed (never customer screenshots).
-  if (/\.(png|jpe?g|webp|heic)$/i.test(f) && !f.startsWith('docs/') && !f.startsWith('public/brand/')) fail(`image committed outside docs/ or public/brand/: ${f}`);
+  // Only brand artwork, menu food photos and docs images may be committed (never customer screenshots).
+  if (/\.(png|jpe?g|webp|heic)$/i.test(f) && !f.startsWith('docs/') && !f.startsWith('public/brand/') && !f.startsWith('public/menu/')) fail(`image committed outside docs/, public/brand/ or public/menu/: ${f}`);
 }
 const secretLike = /(EAA[A-Za-z0-9]{30,}|sk-[A-Za-z0-9]{20,}|CLOUDFLARE_API_TOKEN\s*=\s*\S{20,})/;
 for (const f of tracked.filter((f) => /\.(ts|js|mjs|toml|json|sql|md|yml)$/.test(f))) {
