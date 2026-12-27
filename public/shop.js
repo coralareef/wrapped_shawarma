@@ -9,6 +9,17 @@
   const PROFILE_KEY = 'wrapped_profile_v1';
   const ORDERS_KEY = 'wrapped_orders_v1'; // links to orders placed on this phone
   const REF_KEY = `${CART_KEY}_ref`; // one id per order attempt, so sending twice never orders twice
+  // Menu photos (public/menu/). Wraps are photographed cut open, but customers get them whole, so the item page says so.
+  const WHOLE = 'Photo is for illustration. Your wrap comes whole, not cut.';
+  const PHOTOS = isAdmin
+    ? {}
+    : {
+        CLASSIC_SHAWARMA: { file: 'classic', wide: true, note: WHOLE },
+        MEATY_SHAWARMA: { file: 'meaty', wide: true, note: WHOLE },
+        SHAWARMA_OVER_RICE: { file: 'rice', wide: true },
+        PARTY_SHAWARMA: { file: 'party', wide: true, note: 'Photo is for illustration. You get 10 whole wraps and 1 sauce tub.' },
+        GARLIC_SAUCE_TUB: { file: 'sauce' },
+      };
   const menuByCode = Object.fromEntries(data.menu.map((m) => [m.code, m]));
   const modByCode = Object.fromEntries(data.modifiers.map((m) => [m.code, m]));
   const CATS = [
@@ -158,9 +169,10 @@
     return h(
       'article',
       { class: `item${item.available ? '' : ' off'}` },
+      PHOTOS[item.code] ? h('img', { class: 'thumb', src: `/menu/${PHOTOS[item.code].file}.webp`, width: '88', height: '88', alt: '', loading: 'lazy' }) : null,
       h(
         'div',
-        {},
+        { class: 'grow' },
         h('h3', {}, item.name),
         h('p', {}, item.description),
         h('span', { class: 'price' }, money(item.price_cents)),
@@ -198,6 +210,16 @@
     );
     if (!canOrder && run) {
       kids.push(h('p', { class: 'notice' }, run.availability === 'NOT_YET_OPEN' ? `Preorders open ${run.opens_at_label}. Here's the menu:` : "This run is sold out. Here's the menu for next time:"));
+    }
+    if (!canOrder) {
+      kids.push(
+        h(
+          'section',
+          { class: 'photos' },
+          h('img', { src: '/menu/hand.webp', width: '800', height: '1000', alt: 'A grilled shawarma wrap held in one hand, cut open to show the chicken' }),
+          h('img', { src: '/menu/spit.webp', width: '800', height: '1000', alt: 'Chicken roasting on the spit' }),
+        ),
+      );
     }
     for (const [c, label] of present) {
       kids.push(h('h2', { class: 'section-title', id: `cat-${c}` }, label));
@@ -270,6 +292,14 @@
       const normal = !st.modifiers.some((c) => modByCode[c]?.group);
       return [
         head(item.name, item.description),
+        PHOTOS[item.code]?.wide
+          ? h(
+              'figure',
+              { class: 'item-photo' },
+              h('img', { src: `/menu/${PHOTOS[item.code].file}-wide.webp`, width: '1080', height: '720', alt: item.name }),
+              PHOTOS[item.code].note ? h('figcaption', { class: 'muted small' }, PHOTOS[item.code].note) : null,
+            )
+          : null,
         isParty
           ? h(
               'div',

@@ -114,6 +114,7 @@ publicRoutes.get('/', async (c) => {
   return c.html(
     page({
       title: 'Wrapped — Order Shawarma | @shawarma.bn',
+      ogImage: `${new URL(c.req.url).origin}/menu/share.jpg`,
       body: html`<div id="app" class="shop">
   <header class="brand-bar">
     ${CAT_LOGO}

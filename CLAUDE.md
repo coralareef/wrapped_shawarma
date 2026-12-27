@@ -27,6 +27,7 @@ Cloudflare Workers + D1 (SQLite) + Hono + Zod + TypeScript. Server-rendered HTML
   `public/paper-print.js` (checklist / kitchen / prep list on receipt paper, `buildSlip`);
   `src/domain/receipt.ts` (server-built receipt model); `/api/admin/pos/sale`, `/api/admin/print-feed`;
   `/admin/print?run=` → `public/print-orders.js` (tick + print many receipts, read-only)
+- `public/menu/` food photos, linked by item code in `PHOTOS` (`public/shop.js`); a new item without one just shows no photo
 - `public/brand/` logos/icons, `public/fonts/` Cooper\* + Montserrat (OFL), `public/vendor/qrcode.js` (MIT), `public/manifest.webmanifest`
 - `db/migrations/` — schema (0001), menu seed (0002), walk-in slot + cash tendered (0003), drinks update (0004), run 3: chicken,
   paid method, kitchen progress, gifts, settings (0005),

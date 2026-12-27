@@ -26,6 +26,15 @@ Dated record of choices that change behaviour. Newest first within each date.
     a paid extra and block it on Party Sets), sauce dose and raw-chicken conversion (nothing measured yet), automatic
     expiry (owner's decision of 2026-12-07 stands), changing a customer's private link, public queue TV, arrival scanner.
 
+## 2026-12-27 — photos on the shop menu
+
+- Pictures the owner approved: Classic, Meaty and Party Set are AI-made to match; the rice bowl is the owner's photo on a
+  new background; the hand-held wrap and the garlic tub are real. The hand-held wrap and the spit show only while nobody
+  can order, so they never push the menu down during a run.
+- Wraps are pictured cut, but we don't cut wraps (34), so the item page says the wrap comes whole. The Party Set picture
+  has fewer than 10 wraps, so its page says what you get.
+- Files are in `public/menu/`, linked by item code in `public/shop.js`. The staff order page has no photos.
+
 ## 2026-12-27 — receipt printer for everything on run day
 
 54. **Banjir stays B$1**, confirmed by the owner.
