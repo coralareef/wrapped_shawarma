@@ -33,6 +33,8 @@ Dated record of choices that change behaviour. Newest first within each date.
   can order, so they never push the menu down during a run.
 - Wraps are pictured cut, but we don't cut wraps (34), so the item page says the wrap comes whole. The Party Set picture
   has fewer than 10 wraps, so its page says what you get.
+- Sprite, Fanta, Suci Water and Heaven and Earth are hidden from customers instead of showing "Sold out". Switching one
+  back on in the Menu tab shows it again. Items sold out for the day still say so.
 - Files are in `public/menu/`, linked by item code in `public/shop.js`. The staff order page has no photos.
 
 ## 2026-12-27 — receipt printer for everything on run day

@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import app from '../src/index';
+import type { Env } from '../src/env';
 import { createTestDb } from './helpers';
 
 let db: D1Database;
@@ -25,5 +27,20 @@ describe('menu after all migrations', () => {
       .prepare("SELECT code FROM menu_items WHERE code IN ('DRINK_SPRITE','DRINK_FANTA','DRINK_SUCI','DRINK_HEAVEN_EARTH') AND is_available = 0")
       .all();
     expect(r.results).toHaveLength(4);
+  });
+
+  it('hides retired drinks from customers, but still shows a normal item as sold out', async () => {
+    const shop = async () => {
+      const r = await app.request('https://shop.test/api/public/storefront', {}, { DB: db } as Env);
+      return ((await r.json()) as { menu: { code: string; available: boolean }[] }).menu;
+    };
+    expect((await shop()).filter((m) => m.code.startsWith('DRINK_')).map((m) => m.code)).toEqual(['DRINK_COCA_COLA', 'DRINK_7UP', 'DRINK_SOYA']);
+    await db.prepare("UPDATE menu_items SET is_available = 0 WHERE code = 'DRINK_7UP'").run();
+    await db.prepare("UPDATE menu_items SET is_available = 1 WHERE code = 'DRINK_SPRITE'").run();
+    const now = await shop();
+    expect(now.find((m) => m.code === 'DRINK_7UP')).toMatchObject({ available: false });
+    expect(now.find((m) => m.code === 'DRINK_SPRITE')).toMatchObject({ available: true });
+    await db.prepare("UPDATE menu_items SET is_available = 1 WHERE code = 'DRINK_7UP'").run();
+    await db.prepare("UPDATE menu_items SET is_available = 0 WHERE code = 'DRINK_SPRITE'").run();
   });
 });

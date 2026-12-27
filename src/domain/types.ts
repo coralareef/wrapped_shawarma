@@ -16,6 +16,8 @@ export interface MenuItem {
   allow_modifiers: number;
   is_available: number;
   sort_order: number;
+  /** No longer sold: hidden from customers while switched off. */
+  is_retired?: number;
   /** Cooked chicken in one portion; null = never weighed. */
   cooked_grams?: number | null;
 }

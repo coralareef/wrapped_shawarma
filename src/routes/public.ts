@@ -77,7 +77,7 @@ async function storefrontData(env: Env) {
   return {
     run: run ? { ...runView(run), chicken: undefined } : null,
     slots,
-    menu: menu.map((m) => ({
+    menu: menu.filter((m) => m.is_available || !m.is_retired).map((m) => ({
       code: m.code,
       name: m.name,
       category: m.category,
