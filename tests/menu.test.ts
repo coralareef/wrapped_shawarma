@@ -19,7 +19,7 @@ describe('menu after all migrations', () => {
 
   it('lists everything in the rice bowl', async () => {
     const r = await db.prepare("SELECT description, price_cents FROM menu_items WHERE code = 'SHAWARMA_OVER_RICE'").first();
-    expect(r).toEqual({ description: 'Basmati rice topped with shaved shawarma, lettuce, pickles, garlic sauce and red sauce.', price_cents: 700 });
+    expect(r).toEqual({ description: 'Rice topped with shaved shawarma, lettuce, pickles, garlic sauce and red sauce.', price_cents: 700 });
   });
 
   it('keeps retired drinks (switched off) so past orders and reports still resolve', async () => {

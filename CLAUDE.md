@@ -31,7 +31,7 @@ Cloudflare Workers + D1 (SQLite) + Hono + Zod + TypeScript. Server-rendered HTML
 - `public/brand/` logos/icons, `public/fonts/` Cooper\* + Montserrat (OFL), `public/vendor/qrcode.js` (MIT), `public/manifest.webmanifest`
 - `db/migrations/` — schema (0001), menu seed (0002), walk-in slot + cash tendered (0003), drinks update (0004), run 3: chicken,
   paid method, kitchen progress, gifts, settings (0005),
-  Banjir price + option hints (0006), garlic = tub + Banjir on Party Sets (0007), rice bowl text (0008), old drinks hidden from customers (0009, `is_retired`). New changes = new numbered migration.
+  Banjir price + option hints (0006), garlic = tub + Banjir on Party Sets (0007), rice bowl text (0008), old drinks hidden from customers (0009, `is_retired`), rice bowl no longer says basmati (0010). New changes = new numbered migration.
 - `tests/` — Vitest on a real local D1 (Miniflare via `getPlatformProxy`); `scripts/e2e.mjs` + `scripts/e2e-runday.mjs` Playwright browser tests
 
 ## Invariants (tests cover these — keep them green)
